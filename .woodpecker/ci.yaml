@@ -2,6 +2,7 @@
 # .github/workflows/ci.yml. The three steps run in parallel. `$$` escapes `$` for Woodpecker.
 # Native PostgreSQL only: --pg-admin-url gives the test step one isolated database (both test
 # harnesses share it: core uses `public`, canvas-migrate a schema per test).
+# --kache (ci-dagger v0.16.0): shared Rust compiler cache, read-only on pull requests; prints 'kache: disabled' until the VMs have the credential.
 labels:
   tier: "0"
 when:
@@ -15,7 +16,7 @@ steps:
     image: bash
     commands:
       - >-
-        ci-dagger v0.10.1 rust --src=. --repo=copper-cloud --apt=shellcheck
+        ci-dagger v0.16.0 rust --src=. --repo=copper-cloud --kache=file:///etc/woodpecker/kache.env --apt=shellcheck
         --dep-cache=registry.dev.exowatt.com/cache --dep-cache-password=file:///etc/woodpecker/zot-ci-cache
         --run='cargo fmt --all --check
         && cargo clippy --workspace --all-targets --locked -j4 -- -D warnings
@@ -34,7 +35,7 @@ steps:
     image: bash
     commands:
       - >-
-        ci-dagger v0.10.1 rust --src=. --repo=copper-cloud
+        ci-dagger v0.16.0 rust --src=. --repo=copper-cloud --kache=file:///etc/woodpecker/kache.env
         --pg-admin-url=file:///etc/woodpecker/pg-ci-test-url
         --database-env=DATABASE_URL,COPPER_CLOUD_TEST_DATABASE_URL,COPPER_CLOUD_TEST_MIGRATE_DATABASE_URL
         --dep-cache=registry.dev.exowatt.com/cache --dep-cache-password=file:///etc/woodpecker/zot-ci-cache
