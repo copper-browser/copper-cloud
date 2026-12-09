@@ -508,6 +508,7 @@ async fn agent_max_turns_is_org_wide_and_independent_of_keys() {
                 jev: false,
                 jev_override: false,
                 router: false,
+                telemetry: false,
                 agent,
             },
         )

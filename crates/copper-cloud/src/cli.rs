@@ -156,6 +156,9 @@ pub enum IntelligenceCommand {
         /// Only clear the router block.
         #[arg(long)]
         router: bool,
+        /// Only clear the explicit Agent Telemetry collector block.
+        #[arg(long)]
+        telemetry: bool,
         /// Clear the org-wide agent round budget (each Copper uses its own setting again).
         #[arg(long)]
         agent: bool,
@@ -203,6 +206,12 @@ pub struct IntelligenceSetArgs {
     /// set (there is no default); later calls keep the stored URL unless this is given.
     #[arg(long, value_name = "URL")]
     pub router_url: Option<String>,
+    /// Explicit Agent Telemetry collector URL handed to Coppers (e.g. https://collector.example.com/v1/telemetry).
+    #[arg(long, value_name = "URL")]
+    pub telemetry_endpoint: Option<String>,
+    /// File holding an optional bearer key for the telemetry collector; "-" reads stdin.
+    #[arg(long, value_name = "FILE")]
+    pub telemetry_key_file: Option<PathBuf>,
     /// Org-wide tool-call rounds per question for Copper's agent (1-500); overrides each
     /// Copper's own setting while set.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..=500))]
@@ -1194,7 +1203,8 @@ mod tests {
                 agent: true,
                 jev: false,
                 jev_override: false,
-                router: false
+                router: false,
+                telemetry: false,
             }))
         ));
     }

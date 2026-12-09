@@ -42,6 +42,7 @@ pub const AGENT_MAX_TURNS_RANGE: std::ops::RangeInclusive<i32> = 1..=500;
 const AAD_JEV: &[u8] = b"intelligence:jev";
 const AAD_JEV_OVERRIDE: &[u8] = b"intelligence:jev_override";
 const AAD_ROUTER: &[u8] = b"intelligence:router";
+const AAD_TELEMETRY: &[u8] = b"intelligence:telemetry";
 const MAX_KEY_LEN: usize = 4096;
 const MAX_URL_LEN: usize = 2048;
 const MAX_MODEL_LEN: usize = 200;
@@ -179,6 +180,33 @@ pub struct RouterKey {
     pub url: String,
 }
 
+/// Optional explicit Agent Telemetry collector settings delivered on `GET /v1/intelligence`.
+/// Clients only POST remote telemetry when an explicit collector is configured (never derived
+/// from `jev.endpoint`).
+#[derive(Clone, Serialize)]
+pub struct Telemetry {
+    pub endpoint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+impl std::fmt::Debug for Telemetry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Telemetry")
+            .field("endpoint", &self.endpoint)
+            .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+impl Drop for Telemetry {
+    fn drop(&mut self) {
+        if let Some(k) = self.key.as_mut() {
+            zeroize::Zeroize::zeroize(k);
+        }
+    }
+}
+
 impl std::fmt::Debug for Jev {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Jev")
@@ -216,6 +244,7 @@ pub struct Settings {
     pub jev: Option<Jev>,
     pub jev_override: Option<JevOverride>,
     pub router: Option<RouterKey>,
+    pub telemetry: Option<Telemetry>,
     pub enabled: bool,
     /// Org-wide agent tool-call rounds per question (`None` = each Copper's own setting).
     /// Not a key: independent of `enabled`.
@@ -228,7 +257,10 @@ impl Settings {
     /// No keys stored (no row, or a row with all key blocks cleared). The agent budget does
     /// not count: it is not a key and is served either way.
     pub fn is_empty(&self) -> bool {
-        self.jev.is_none() && self.jev_override.is_none() && self.router.is_none()
+        self.jev.is_none()
+            && self.jev_override.is_none()
+            && self.router.is_none()
+            && self.telemetry.is_none()
     }
 
     /// `{"max_turns": N}`, or `null` when the org sets no budget.
@@ -275,12 +307,16 @@ impl Settings {
             (_, Some(primary)) => json!(primary),
             _ => Value::Null,
         };
-        json!({
+        let mut body = json!({
             "jev": jev_val,
             "router": self.router,
             "updated_at": self.updated_at.map(rfc3339),
             "agent": self.agent_view(),
-        })
+        });
+        if let Some(tel) = &self.telemetry {
+            body["telemetry"] = json!(tel);
+        }
+        body
     }
 
     /// The admin view: never the keys, only their last four characters.
@@ -302,6 +338,10 @@ impl Settings {
             "router": self.router.as_ref().map(|r| json!({
                 "key_last4": last4(&r.key),
                 "url": r.url,
+            })),
+            "telemetry": self.telemetry.as_ref().map(|t| json!({
+                "endpoint": t.endpoint,
+                "key_last4": t.key.as_deref().map(last4),
             })),
             "agent": self.agent_view(),
             "updated_at": self.updated_at.map(rfc3339),
@@ -342,6 +382,8 @@ struct Row {
     jev_override_min_version: Option<String>,
     router_key_sealed: Option<Vec<u8>>,
     router_url: Option<String>,
+    telemetry_endpoint: Option<String>,
+    telemetry_key_sealed: Option<Vec<u8>>,
     enabled: bool,
     agent_max_turns: Option<i32>,
     updated_at: OffsetDateTime,
@@ -351,7 +393,8 @@ struct Row {
 const SELECT_SQL: &str = "SELECT data_key_wrapped, jev_key_sealed, jev_endpoint, jev_model,
        jev_override_key_sealed, jev_override_endpoint, jev_override_model,
        jev_override_emails, jev_override_min_version,
-       router_key_sealed, router_url, enabled, agent_max_turns, updated_at, updated_by
+       router_key_sealed, router_url, telemetry_endpoint, telemetry_key_sealed,
+       enabled, agent_max_turns, updated_at, updated_by
 FROM intelligence_settings WHERE id = 1";
 
 fn open_key(data_key: &[u8; 32], aad: &[u8], sealed: &[u8]) -> ApiResult<String> {
@@ -398,12 +441,26 @@ fn decode(crypto: &Crypto, row: Option<Row>) -> ApiResult<Settings> {
         }),
         _ => None,
     };
-    let empty =
-        jev.is_none() && jev_override.is_none() && router.is_none() && r.agent_max_turns.is_none();
+    let telemetry = match r.telemetry_endpoint {
+        Some(endpoint) => {
+            let key = match r.telemetry_key_sealed {
+                Some(sealed) => Some(open_key(&data_key, AAD_TELEMETRY, &sealed)?),
+                None => None,
+            };
+            Some(Telemetry { endpoint, key })
+        }
+        None => None,
+    };
+    let empty = jev.is_none()
+        && jev_override.is_none()
+        && router.is_none()
+        && telemetry.is_none()
+        && r.agent_max_turns.is_none();
     Ok(Settings {
         jev,
         jev_override,
         router,
+        telemetry,
         enabled: r.enabled,
         agent_max_turns: r.agent_max_turns,
         updated_at: (!empty).then_some(r.updated_at),
@@ -487,6 +544,31 @@ pub struct AgentInput {
     pub max_turns: i64,
 }
 
+/// Optional explicit Agent Telemetry collector input (`endpoint` required for a new block).
+#[derive(Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TelemetryInput {
+    pub endpoint: Option<String>,
+    pub key: Option<String>,
+}
+
+impl std::fmt::Debug for TelemetryInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TelemetryInput")
+            .field("endpoint", &self.endpoint)
+            .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+impl Drop for TelemetryInput {
+    fn drop(&mut self) {
+        if let Some(k) = self.key.as_mut() {
+            zeroize::Zeroize::zeroize(k);
+        }
+    }
+}
+
 impl std::fmt::Debug for JevInput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("JevInput")
@@ -535,6 +617,7 @@ pub struct Update {
     pub jev: Change<JevInput>,
     pub jev_override: Change<JevOverrideInput>,
     pub router: Change<RouterInput>,
+    pub telemetry: Change<TelemetryInput>,
     pub agent: Change<AgentInput>,
     pub enabled: Option<bool>,
 }
@@ -544,6 +627,7 @@ impl Update {
         matches!(self.jev, Change::Keep)
             && matches!(self.jev_override, Change::Keep)
             && matches!(self.router, Change::Keep)
+            && matches!(self.telemetry, Change::Keep)
             && matches!(self.agent, Change::Keep)
             && self.enabled.is_none()
     }
@@ -715,6 +799,21 @@ fn merge_router(current: Option<&RouterKey>, input: &RouterInput) -> ApiResult<R
     Ok(RouterKey { key, url })
 }
 
+fn merge_telemetry(current: Option<&Telemetry>, input: &TelemetryInput) -> ApiResult<Telemetry> {
+    let endpoint = match (&input.endpoint, current) {
+        (Some(u), _) if !u.trim().is_empty() => clean_url(u, "telemetry endpoint")?,
+        (_, Some(c)) => c.endpoint.clone(),
+        _ => return Err(ApiError::bad_request("telemetry endpoint is required")),
+    };
+    let key = match (&input.key, current) {
+        (Some(k), _) if k.trim().is_empty() => None,
+        (Some(k), _) => Some(clean_key(k, "telemetry key")?),
+        (None, Some(c)) => c.key.clone(),
+        (None, None) => None,
+    };
+    Ok(Telemetry { endpoint, key })
+}
+
 /// Apply `update` (one transaction, row-locked) and audit it. Returns the new settings.
 #[allow(clippy::too_many_lines)]
 pub async fn apply(
@@ -793,6 +892,25 @@ pub async fn apply(
             Some(r)
         }
     };
+    let telemetry = match &update.telemetry {
+        Change::Keep => current.telemetry.clone(),
+        Change::Clear => {
+            changed.insert("telemetry".into(), Value::Null);
+            None
+        }
+        Change::Set(input) => {
+            let t = merge_telemetry(current.telemetry.as_ref(), input)?;
+            changed.insert(
+                "telemetry".into(),
+                json!({
+                    "endpoint": t.endpoint,
+                    "key_changed": input.key.is_some(),
+                    "key_last4": t.key.as_deref().map(last4),
+                }),
+            );
+            Some(t)
+        }
+    };
     let agent_max_turns = match &update.agent {
         Change::Keep => current.agent_max_turns,
         Change::Clear => {
@@ -825,10 +943,15 @@ pub async fn apply(
     let router_sealed = router
         .as_ref()
         .map(|r| Crypto::seal(&data_key, AAD_ROUTER, r.key.as_bytes()));
+    let telemetry_sealed = telemetry
+        .as_ref()
+        .and_then(|t| t.key.as_deref())
+        .map(|k| Crypto::seal(&data_key, AAD_TELEMETRY, k.as_bytes()));
 
     if jev.is_none()
         && jev_override.is_none()
         && router.is_none()
+        && telemetry.is_none()
         && agent_max_turns.is_none()
         && enabled
     {
@@ -844,9 +967,9 @@ pub async fn apply(
             "INSERT INTO intelligence_settings (id, data_key_wrapped, jev_key_sealed, jev_endpoint,
                  jev_model, jev_override_key_sealed, jev_override_endpoint, jev_override_model,
                  jev_override_emails, jev_override_min_version,
-                 router_key_sealed, router_url, enabled, agent_max_turns, updated_at,
-                 updated_by)
-             VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), $14)
+                 router_key_sealed, router_url, telemetry_endpoint, telemetry_key_sealed,
+                 enabled, agent_max_turns, updated_at, updated_by)
+             VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now(), $16)
              ON CONFLICT (id) DO UPDATE SET
                  data_key_wrapped = EXCLUDED.data_key_wrapped,
                  jev_key_sealed = EXCLUDED.jev_key_sealed,
@@ -859,6 +982,8 @@ pub async fn apply(
                  jev_override_min_version = EXCLUDED.jev_override_min_version,
                  router_key_sealed = EXCLUDED.router_key_sealed,
                  router_url = EXCLUDED.router_url,
+                 telemetry_endpoint = EXCLUDED.telemetry_endpoint,
+                 telemetry_key_sealed = EXCLUDED.telemetry_key_sealed,
                  enabled = EXCLUDED.enabled,
                  agent_max_turns = EXCLUDED.agent_max_turns,
                  updated_at = now(),
@@ -879,6 +1004,8 @@ pub async fn apply(
         .bind(jev_override.as_ref().and_then(|o| o.min_version.as_deref()))
         .bind(router_sealed)
         .bind(router.as_ref().map(|r| r.url.as_str()))
+        .bind(telemetry.as_ref().map(|t| t.endpoint.as_str()))
+        .bind(telemetry_sealed)
         .bind(enabled)
         .bind(agent_max_turns)
         .bind(actor.label())
@@ -917,11 +1044,13 @@ pub async fn clear(db: &sqlx::PgPool, actor: &Actor) -> ApiResult<bool> {
                  jev_model = NULL, jev_override_key_sealed = NULL, jev_override_endpoint = NULL,
                  jev_override_model = NULL, jev_override_emails = '{}',
                  jev_override_min_version = NULL,
-                 router_key_sealed = NULL, router_url = NULL, enabled = true,
+                 router_key_sealed = NULL, router_url = NULL,
+                 telemetry_endpoint = NULL, telemetry_key_sealed = NULL, enabled = true,
                  updated_at = now(), updated_by = $1
              WHERE id = 1
                AND (jev_key_sealed IS NOT NULL OR jev_override_key_sealed IS NOT NULL
-                    OR router_key_sealed IS NOT NULL OR NOT enabled)",
+                    OR router_key_sealed IS NOT NULL OR telemetry_endpoint IS NOT NULL
+                    OR NOT enabled)",
         )
         .bind(actor.label())
         .execute(&mut *tx)
@@ -1134,6 +1263,7 @@ mod tests {
             }),
             jev_override: None,
             router: None,
+            telemetry: None,
             enabled: true,
             agent_max_turns: None,
             updated_at: Some(time::macros::datetime!(2026-10-03 12:00 UTC)),
@@ -1255,6 +1385,24 @@ mod tests {
         let masked = s.masked_view().to_string();
         assert!(!masked.contains("ov-staged-9876543210"));
         assert!(masked.contains("3210"));
+
+        // Explicit telemetry collector is delivered and masked properly.
+        let with_tel = Settings {
+            telemetry: Some(Telemetry {
+                endpoint: "https://collector.example/v1/telemetry".into(),
+                key: Some("tel-secret-0123456789".into()),
+            }),
+            ..s
+        };
+        let tv = with_tel.user_view_for("bob@example.com", Some("1.0.20261209.138"));
+        assert_eq!(
+            tv["telemetry"]["endpoint"],
+            "https://collector.example/v1/telemetry"
+        );
+        assert_eq!(tv["telemetry"]["key"], "tel-secret-0123456789");
+        let tm = with_tel.masked_view().to_string();
+        assert!(!tm.contains("tel-secret-0123456789"));
+        assert!(tm.contains("6789"));
     }
 
     #[test]

@@ -16,7 +16,12 @@ ALTER TABLE intelligence_settings
     ADD COLUMN jev_override_model      text,
     ADD COLUMN jev_override_emails     text[] NOT NULL DEFAULT '{}',
     ADD COLUMN jev_override_min_version text,
+    ADD COLUMN telemetry_endpoint      text,
+    ADD COLUMN telemetry_key_sealed    bytea,
     ADD CONSTRAINT intelligence_jev_override_complete CHECK (
         (jev_override_key_sealed IS NULL) = (jev_override_endpoint IS NULL)
         AND (jev_override_key_sealed IS NULL) = (jev_override_model IS NULL)
+    ),
+    ADD CONSTRAINT intelligence_telemetry_key_needs_endpoint CHECK (
+        telemetry_key_sealed IS NULL OR telemetry_endpoint IS NOT NULL
     );
