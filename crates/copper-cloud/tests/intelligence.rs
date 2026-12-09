@@ -487,10 +487,12 @@ async fn agent_max_turns_is_org_wide_and_independent_of_keys() {
     let cfg = (*s.state.cfg).clone();
     copper_cloud::admin::intelligence(
         cfg.clone(),
-        copper_cloud::cli::IntelligenceCommand::Set(copper_cloud::cli::IntelligenceSetArgs {
-            agent_max_turns: Some(250),
-            ..Default::default()
-        }),
+        copper_cloud::cli::IntelligenceCommand::Set(Box::new(
+            copper_cloud::cli::IntelligenceSetArgs {
+                agent_max_turns: Some(250),
+                ..Default::default()
+            },
+        )),
     )
     .await
     .unwrap();
@@ -504,7 +506,9 @@ async fn agent_max_turns_is_org_wide_and_independent_of_keys() {
             cfg.clone(),
             copper_cloud::cli::IntelligenceCommand::Clear {
                 jev: false,
+                jev_override: false,
                 router: false,
+                telemetry: false,
                 agent,
             },
         )
@@ -515,10 +519,12 @@ async fn agent_max_turns_is_org_wide_and_independent_of_keys() {
     // Out of range through the library path (clap already refuses it on argv).
     assert!(copper_cloud::admin::intelligence(
         cfg,
-        copper_cloud::cli::IntelligenceCommand::Set(copper_cloud::cli::IntelligenceSetArgs {
-            agent_max_turns: Some(0),
-            ..Default::default()
-        }),
+        copper_cloud::cli::IntelligenceCommand::Set(Box::new(
+            copper_cloud::cli::IntelligenceSetArgs {
+                agent_max_turns: Some(0),
+                ..Default::default()
+            },
+        )),
     )
     .await
     .is_err());

@@ -428,6 +428,22 @@ fn print_intelligence(s: &intelligence::Settings) {
         ),
         None => println!("jev:      not set"),
     }
+    if let Some(o) = &s.jev_override {
+        let emails = if o.emails.is_empty() {
+            "all".to_owned()
+        } else {
+            o.emails.join(",")
+        };
+        let min_v = o.min_version.as_deref().unwrap_or("any");
+        println!(
+            "override: key {}  endpoint {}  model {}  emails [{}]  min_version {}",
+            masked(intelligence::last4(&o.jev.key)),
+            o.jev.endpoint,
+            o.jev.model,
+            emails,
+            min_v
+        );
+    }
     match &s.router {
         Some(r) => println!(
             "router:   key {}  url {}",
@@ -435,6 +451,16 @@ fn print_intelligence(s: &intelligence::Settings) {
             r.url
         ),
         None => println!("router:   not set"),
+    }
+    if let Some(t) = &s.telemetry {
+        match &t.key {
+            Some(k) => println!(
+                "telemetry: key {}  endpoint {}",
+                masked(intelligence::last4(k)),
+                t.endpoint
+            ),
+            None => println!("telemetry: endpoint {}", t.endpoint),
+        }
     }
     match s.agent_max_turns {
         Some(n) => println!(
@@ -454,34 +480,68 @@ fn print_intelligence(s: &intelligence::Settings) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn intelligence(cfg: Config, cmd: IntelligenceCommand) -> anyhow::Result<()> {
-    use intelligence::{AgentInput, Change, JevInput, RouterInput, Update};
+    use intelligence::{
+        AgentInput, Change, JevInput, JevOverrideInput, RouterInput, TelemetryInput, Update,
+    };
 
     // Read key files before touching the database (fail fast, stdin read once).
     let update = match &cmd {
         IntelligenceCommand::Set(a) => {
-            let stdin_users = [&a.jev_key_file, &a.router_key_file]
-                .iter()
-                .filter(|p| p.as_deref().is_some_and(|p| p.as_os_str() == "-"))
-                .count();
+            let stdin_users = [
+                &a.jev_key_file,
+                &a.jev_override_key_file,
+                &a.router_key_file,
+                &a.telemetry_key_file,
+            ]
+            .iter()
+            .filter(|p| p.as_deref().is_some_and(|p| p.as_os_str() == "-"))
+            .count();
             if stdin_users > 1 {
-                bail!("only one of --jev-key-file / --router-key-file can be \"-\" (stdin)");
+                bail!("only one of --jev-key-file / --jev-override-key-file / --router-key-file / --telemetry-key-file can be \"-\" (stdin)");
             }
             let jev_key = a
                 .jev_key_file
                 .as_deref()
                 .map(|p| read_key_file(p, "jev key"))
                 .transpose()?;
+            let jev_override_key = a
+                .jev_override_key_file
+                .as_deref()
+                .map(|p| read_key_file(p, "jev override key"))
+                .transpose()?;
             let router_key = a
                 .router_key_file
                 .as_deref()
                 .map(|p| read_key_file(p, "router key"))
+                .transpose()?;
+            let telemetry_key = a
+                .telemetry_key_file
+                .as_deref()
+                .map(|p| read_key_file(p, "telemetry key"))
                 .transpose()?;
             let jev = if jev_key.is_some() || a.jev_endpoint.is_some() || a.jev_model.is_some() {
                 Change::Set(JevInput {
                     key: jev_key,
                     endpoint: a.jev_endpoint.clone(),
                     model: a.jev_model.clone(),
+                })
+            } else {
+                Change::Keep
+            };
+            let jev_override = if jev_override_key.is_some()
+                || a.jev_override_endpoint.is_some()
+                || a.jev_override_model.is_some()
+                || a.jev_override_emails.is_some()
+                || a.jev_override_min_version.is_some()
+            {
+                Change::Set(JevOverrideInput {
+                    key: jev_override_key,
+                    endpoint: a.jev_override_endpoint.clone(),
+                    model: a.jev_override_model.clone(),
+                    emails: a.jev_override_emails.clone(),
+                    min_version: a.jev_override_min_version.clone(),
                 })
             } else {
                 Change::Keep
@@ -494,28 +554,52 @@ pub async fn intelligence(cfg: Config, cmd: IntelligenceCommand) -> anyhow::Resu
             } else {
                 Change::Keep
             };
+            let telemetry = if a.telemetry_endpoint.is_some() || telemetry_key.is_some() {
+                Change::Set(TelemetryInput {
+                    endpoint: a.telemetry_endpoint.clone(),
+                    key: telemetry_key,
+                })
+            } else {
+                Change::Keep
+            };
             let agent = a.agent_max_turns.map_or(Change::Keep, |max_turns| {
                 Change::Set(AgentInput { max_turns })
             });
             let u = Update {
                 jev,
+                jev_override,
                 router,
+                telemetry,
                 agent,
                 enabled: None,
             };
             if u.is_noop() {
-                bail!("nothing to set: pass --jev-key-file, --router-key-file and/or --agent-max-turns (or a URL/model to change)");
+                bail!("nothing to set: pass --jev-key-file, --jev-override-key-file, --router-key-file, --telemetry-endpoint and/or --agent-max-turns");
             }
             Some(u)
         }
-        IntelligenceCommand::Clear { jev, router, agent } if *jev || *router || *agent => {
-            Some(Update {
-                jev: if *jev { Change::Clear } else { Change::Keep },
-                router: if *router { Change::Clear } else { Change::Keep },
-                agent: if *agent { Change::Clear } else { Change::Keep },
-                enabled: None,
-            })
-        }
+        IntelligenceCommand::Clear {
+            jev,
+            jev_override,
+            router,
+            telemetry,
+            agent,
+        } if *jev || *jev_override || *router || *telemetry || *agent => Some(Update {
+            jev: if *jev { Change::Clear } else { Change::Keep },
+            jev_override: if *jev_override {
+                Change::Clear
+            } else {
+                Change::Keep
+            },
+            router: if *router { Change::Clear } else { Change::Keep },
+            telemetry: if *telemetry {
+                Change::Clear
+            } else {
+                Change::Keep
+            },
+            agent: if *agent { Change::Clear } else { Change::Keep },
+            enabled: None,
+        }),
         IntelligenceCommand::Enable => Some(Update {
             enabled: Some(true),
             ..Update::default()
