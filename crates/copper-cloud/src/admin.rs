@@ -428,6 +428,22 @@ fn print_intelligence(s: &intelligence::Settings) {
         ),
         None => println!("jev:      not set"),
     }
+    if let Some(o) = &s.jev_override {
+        let emails = if o.emails.is_empty() {
+            "all".to_owned()
+        } else {
+            o.emails.join(",")
+        };
+        let min_v = o.min_version.as_deref().unwrap_or("any");
+        println!(
+            "override: key {}  endpoint {}  model {}  emails [{}]  min_version {}",
+            masked(intelligence::last4(&o.jev.key)),
+            o.jev.endpoint,
+            o.jev.model,
+            emails,
+            min_v
+        );
+    }
     match &s.router {
         Some(r) => println!(
             "router:   key {}  url {}",
@@ -454,23 +470,33 @@ fn print_intelligence(s: &intelligence::Settings) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn intelligence(cfg: Config, cmd: IntelligenceCommand) -> anyhow::Result<()> {
-    use intelligence::{AgentInput, Change, JevInput, RouterInput, Update};
+    use intelligence::{AgentInput, Change, JevInput, JevOverrideInput, RouterInput, Update};
 
     // Read key files before touching the database (fail fast, stdin read once).
     let update = match &cmd {
         IntelligenceCommand::Set(a) => {
-            let stdin_users = [&a.jev_key_file, &a.router_key_file]
-                .iter()
-                .filter(|p| p.as_deref().is_some_and(|p| p.as_os_str() == "-"))
-                .count();
+            let stdin_users = [
+                &a.jev_key_file,
+                &a.jev_override_key_file,
+                &a.router_key_file,
+            ]
+            .iter()
+            .filter(|p| p.as_deref().is_some_and(|p| p.as_os_str() == "-"))
+            .count();
             if stdin_users > 1 {
-                bail!("only one of --jev-key-file / --router-key-file can be \"-\" (stdin)");
+                bail!("only one of --jev-key-file / --jev-override-key-file / --router-key-file can be \"-\" (stdin)");
             }
             let jev_key = a
                 .jev_key_file
                 .as_deref()
                 .map(|p| read_key_file(p, "jev key"))
+                .transpose()?;
+            let jev_override_key = a
+                .jev_override_key_file
+                .as_deref()
+                .map(|p| read_key_file(p, "jev override key"))
                 .transpose()?;
             let router_key = a
                 .router_key_file
@@ -482,6 +508,22 @@ pub async fn intelligence(cfg: Config, cmd: IntelligenceCommand) -> anyhow::Resu
                     key: jev_key,
                     endpoint: a.jev_endpoint.clone(),
                     model: a.jev_model.clone(),
+                })
+            } else {
+                Change::Keep
+            };
+            let jev_override = if jev_override_key.is_some()
+                || a.jev_override_endpoint.is_some()
+                || a.jev_override_model.is_some()
+                || a.jev_override_emails.is_some()
+                || a.jev_override_min_version.is_some()
+            {
+                Change::Set(JevOverrideInput {
+                    key: jev_override_key,
+                    endpoint: a.jev_override_endpoint.clone(),
+                    model: a.jev_override_model.clone(),
+                    emails: a.jev_override_emails.clone(),
+                    min_version: a.jev_override_min_version.clone(),
                 })
             } else {
                 Change::Keep
@@ -499,23 +541,32 @@ pub async fn intelligence(cfg: Config, cmd: IntelligenceCommand) -> anyhow::Resu
             });
             let u = Update {
                 jev,
+                jev_override,
                 router,
                 agent,
                 enabled: None,
             };
             if u.is_noop() {
-                bail!("nothing to set: pass --jev-key-file, --router-key-file and/or --agent-max-turns (or a URL/model to change)");
+                bail!("nothing to set: pass --jev-key-file, --jev-override-key-file, --router-key-file and/or --agent-max-turns (or a URL/model/rollout filter to change)");
             }
             Some(u)
         }
-        IntelligenceCommand::Clear { jev, router, agent } if *jev || *router || *agent => {
-            Some(Update {
-                jev: if *jev { Change::Clear } else { Change::Keep },
-                router: if *router { Change::Clear } else { Change::Keep },
-                agent: if *agent { Change::Clear } else { Change::Keep },
-                enabled: None,
-            })
-        }
+        IntelligenceCommand::Clear {
+            jev,
+            jev_override,
+            router,
+            agent,
+        } if *jev || *jev_override || *router || *agent => Some(Update {
+            jev: if *jev { Change::Clear } else { Change::Keep },
+            jev_override: if *jev_override {
+                Change::Clear
+            } else {
+                Change::Keep
+            },
+            router: if *router { Change::Clear } else { Change::Keep },
+            agent: if *agent { Change::Clear } else { Change::Keep },
+            enabled: None,
+        }),
         IntelligenceCommand::Enable => Some(Update {
             enabled: Some(true),
             ..Update::default()

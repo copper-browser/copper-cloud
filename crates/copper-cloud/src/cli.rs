@@ -142,7 +142,7 @@ pub struct CanvasMigrateArgs {
 pub enum IntelligenceCommand {
     /// Set or update the keys and/or the agent round budget. Keys are read from files (or "-"
     /// for stdin), never argv.
-    Set(IntelligenceSetArgs),
+    Set(Box<IntelligenceSetArgs>),
     /// Show the settings with keys masked (last 4 characters) and the agent round budget.
     Show,
     /// Remove the stored keys (both by default; the agent budget stays unless --agent).
@@ -150,6 +150,9 @@ pub enum IntelligenceCommand {
         /// Only clear the Jev block.
         #[arg(long, conflicts_with = "router")]
         jev: bool,
+        /// Only clear the staged Jev override block.
+        #[arg(long)]
+        jev_override: bool,
         /// Only clear the router block.
         #[arg(long)]
         router: bool,
@@ -174,6 +177,25 @@ pub struct IntelligenceSetArgs {
     /// Jev model (default jev-latest).
     #[arg(long, value_name = "MODEL")]
     pub jev_model: Option<String>,
+    /// File holding a staged override Jev key; "-" reads stdin. Served only to matching
+    /// `--jev-override-email` / `--jev-override-min-version` clients, with the primary Jev
+    /// attached as `fallback`.
+    #[arg(long, value_name = "FILE")]
+    pub jev_override_key_file: Option<PathBuf>,
+    /// Staged override Jev endpoint URL.
+    #[arg(long, value_name = "URL")]
+    pub jev_override_endpoint: Option<String>,
+    /// Staged override Jev model name.
+    #[arg(long, value_name = "MODEL")]
+    pub jev_override_model: Option<String>,
+    /// Account email(s) eligible for the staged override (repeatable; pass "" to clear list
+    /// and match all accounts).
+    #[arg(long = "jev-override-email", value_name = "EMAIL")]
+    pub jev_override_emails: Option<Vec<String>>,
+    /// Minimum Copper version (`User-Agent: Copper/<ver>`) required for the staged override
+    /// (pass "" to clear version gate).
+    #[arg(long, value_name = "VERSION")]
+    pub jev_override_min_version: Option<String>,
     /// File holding the LLM router (LiteLLM) key; "-" reads stdin.
     #[arg(long, value_name = "FILE")]
     pub router_key_file: Option<PathBuf>,
@@ -1148,12 +1170,8 @@ mod tests {
         .unwrap();
         assert!(matches!(
             cli.command,
-            Some(Command::Intelligence(IntelligenceCommand::Set(
-                IntelligenceSetArgs {
-                    agent_max_turns: Some(100),
-                    ..
-                }
-            )))
+            Some(Command::Intelligence(IntelligenceCommand::Set(ref args)))
+                if args.agent_max_turns == Some(100)
         ));
         for bad in ["0", "501", "-1", "1.5", "x"] {
             assert!(
@@ -1175,6 +1193,7 @@ mod tests {
             Some(Command::Intelligence(IntelligenceCommand::Clear {
                 agent: true,
                 jev: false,
+                jev_override: false,
                 router: false
             }))
         ));
