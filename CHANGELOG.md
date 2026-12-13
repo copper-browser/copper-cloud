@@ -2,6 +2,22 @@
 
 Newest first. Each release also has fuller notes in `docs/vX.Y.Z.md`.
 
+## 0.14.0
+
+Staged Jev rollout, automatic fallback payload, and explicit Agent Telemetry collector configuration
+(`0017_intelligence_jev_rollout`). Additive migration; upgrading from 0.13.x is a binary swap.
+
+- **Staged Jev override** (`GET /v1/intelligence`, `PUT /admin/api/intelligence`,
+  `copper-cloud intelligence set --jev-override-*` / `clear --jev-override`): optional alternate
+  System One key/endpoint/model gated by account email list and/or minimum client version
+  (`User-Agent: Copper/<ver>`, failing closed when absent or older), automatically attaching the
+  primary `jev` block as `jev.fallback` for upgraded Coppers.
+- **Explicit Agent Telemetry collector** (`--telemetry-endpoint`, `--telemetry-key-file`,
+  `clear --telemetry`): optional `"telemetry": {"endpoint", "key"}` block served on
+  `GET /v1/intelligence` (envelope-encrypted at rest, masked in admin views).
+- **Version observability**: `intelligence.read` audit rows and request logs now record
+  `client_version` and `jev_override`.
+
 ## 0.13.1
 
 Device agent relay fixes ([notes](docs/v0.13.1.md)). No migrations; a binary swap either way.
