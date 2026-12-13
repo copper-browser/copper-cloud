@@ -652,7 +652,11 @@ struct IntelligencePut {
     #[serde(default)]
     jev: intelligence::Change<intelligence::JevInput>,
     #[serde(default)]
+    jev_override: intelligence::Change<intelligence::JevOverrideInput>,
+    #[serde(default)]
     router: intelligence::Change<intelligence::RouterInput>,
+    #[serde(default)]
+    telemetry: intelligence::Change<intelligence::TelemetryInput>,
     /// Org-wide agent round budget (`{"max_turns": N}`, `null` clears); not a key.
     #[serde(default)]
     agent: intelligence::Change<intelligence::AgentInput>,
@@ -666,7 +670,9 @@ async fn put_intelligence(
 ) -> ApiResult<Json<Value>> {
     let update = intelligence::Update {
         jev: req.jev,
+        jev_override: req.jev_override,
         router: req.router,
+        telemetry: req.telemetry,
         agent: req.agent,
         enabled: req.enabled,
     };
