@@ -41,8 +41,8 @@ ael.Component("portal") {
 ael.Component("platform") {
     parent = ref.component("core")
     title = "Core platform"
-    statement = "Config, db pool + embedded migrator, ApiError, ids/token helpers, bounded body extractors, shutdown signal, per-user event fan-out and observability."
-    uses = [ael.Use(ref.component("core_app")) { purpose = "observe::track and record_pool_gauges take SharedState but only read db, started_at and cfg.trust_proxy (the only platform -> core_app edge; it closes the core import cycle)." }]
+    statement = "Config, db pool + embedded migrator, ApiError, ids/token helpers, bounded body extractors, shutdown signal, per-user event fan-out, observability and the shared audit Actor + URL check."
+    forbids = [ael.Forbid(ref.component("core_app")) { reason = "platform is the base of core: observe::track takes only trust_proxy and serve_metrics only db + started_at, so no platform module needs AppState." }]
 }
 
 ael.Component("crypto") {
@@ -78,10 +78,10 @@ ael.Component("identity") {
         ael.Use(ref.component("core_app")) { purpose = "Handlers take SharedState." }
         ael.Use(ref.component("crypto")) { purpose = "Wraps each new user's data key; seals SSO client secrets." }
         ael.Use(ref.component("transport")) { purpose = "Pairing and SSO responses carry link codes / onboarding links." }
-        ael.Use(ref.component("sync")) { purpose = "Device delete removes the device's tabs:<id> doc (sync::tabs_domain)." }
+        ael.Use(ref.component("sync")) { purpose = "Device delete removes the device's tabs:<id> doc (sync::delete_tabs_doc)." }
         ael.Use(ref.component("device_agent")) { purpose = "Device delete revokes the device's agent link and tokens (device_agent::revoke_device)." }
     ]
-    forbids = [ael.Forbid(ref.component("intelligence")) { reason = "Identity is the trust root; it must not depend on the most-edited feature module. Today sso.rs/agents.rs borrow intelligence::Actor and clean_url (waived in changes/identity-off-intelligence.k)." }]
+    forbids = [ael.Forbid(ref.component("intelligence")) { reason = "Identity is the trust root; it must not depend on the most-edited feature module. sso.rs/agents.rs take Actor and clean_url from platform's audit.rs." }]
     implements = [ref.interface("v1_http")]
     preserves = [ref.invariant("credentials_stored_as_sha256"), ref.invariant("login_failures_indistinguishable")]
 }
@@ -167,10 +167,9 @@ ael.Component("admin_api") {
     uses = [
         ael.Use(ref.component("core_app")) { purpose = "Handlers take SharedState / AppState." }
         ael.Use(ref.component("platform")) { purpose = "Errors, bounded bodies/query params, ids." }
-        ael.Use(ref.component("identity")) { purpose = "access keys + mode, auth helpers, SSO providers, agent integrations." }
+        ael.Use(ref.component("identity")) { purpose = "access keys + mode, auth helpers (remove_device, revoke_sessions), SSO providers, agent integrations." }
         ael.Use(ref.component("intelligence")) { purpose = "intelligence::apply / clear / masked_view behind PUT/DELETE /admin/api/intelligence." }
-        ael.Use(ref.component("device_agent")) { purpose = "revoke_user on disable/delete, revoke_device on device delete." }
-        ael.Use(ref.component("sync")) { purpose = "sync::tabs_domain in the admin device-delete cascade." }
+        ael.Use(ref.component("device_agent")) { purpose = "revoke_user on disable/delete; RevokedDevice::apply after the device-delete cascade." }
         ael.Use(ref.component("transport")) { purpose = "Leaf fingerprint and link codes in the overview and new access keys." }
         ael.Use(ref.component("canvas_link")) { purpose = "Link admin (put/test/delete) and user provisioning hooks on disable/delete." }
         ael.Use(ref.component("web_shell")) { purpose = "crate::version() in the overview." }
@@ -377,7 +376,7 @@ impl.Bind(ref.component("platform")) {
         impl.glob("crates/core/src/error.rs"), impl.glob("crates/core/src/ids.rs")
         impl.glob("crates/core/src/extract.rs"), impl.glob("crates/core/src/shutdown.rs")
         impl.glob("crates/core/src/events.rs"), impl.glob("crates/core/src/observe.rs")
-        impl.glob("crates/core/build.rs")
+        impl.glob("crates/core/src/audit.rs"), impl.glob("crates/core/build.rs")
     ]
 }
 impl.Bind(ref.component("crypto")) {

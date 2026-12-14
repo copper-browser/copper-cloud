@@ -162,12 +162,22 @@ ael.Operation(ref.component("sync"), "sse_events") {
     reads = [ref.component("platform").state("events")]
 }
 
+ael.Operation(ref.component("sync"), "delete_tabs_doc") {
+    title = "Delete a device's tabs doc"
+    statement = "sync::delete_tabs_doc: inside the caller's transaction, deletes the tabs:<device_id> doc and its revisions of the given users."
+    writes = [ref.component("sync").state("sync_docs")]
+    effects = ["io"]
+    pre = ["Caller holds the transaction that deletes the device row."]
+    preserves = [ref.invariant("device_delete_revokes_everything")]
+}
+
 ael.Operation(ref.component("identity"), "remove_device") {
     interface = ref.interface("v1_http")
-    title = "Remove device (user)"
-    statement = "DELETE /v1/devices/{id}: the device-delete cascade for the caller's own device."
-    calls = [ref.component("device_agent").operation("revoke_device")]
-    writes = [ref.component("identity").state("sessions"), ref.component("sync").state("sync_docs")]
+    title = "Remove device"
+    statement = "auth::remove_device, the one device-delete cascade: deletes the devices row (sessions go by FK cascade), its tabs:<id> doc + revisions and its agent link + tokens in the caller's transaction. Used by DELETE /v1/devices/{id} (the caller's own device) and DELETE /admin/api/devices/{id}."
+    calls = [ref.component("sync").operation("delete_tabs_doc"), ref.component("device_agent").operation("revoke_device")]
+    writes = [ref.component("identity").state("sessions")]
+    post = ["Caller applies RemovedDevice.agent to the hub after commit."]
     effects = ["io"]
     preserves = [ref.invariant("device_delete_revokes_everything"), ref.invariant("user_scoped_data")]
 }
@@ -192,9 +202,13 @@ impl.Bind(ref.component("sync").operation("push_history")) { code = [impl.symbol
 impl.Bind(ref.component("sync").operation("pull_history")) { code = [impl.symbol("pull_history")], verified_by = [impl.symbol("history_push_pull")] }
 impl.Bind(ref.component("sync").operation("delete_history")) { code = [impl.symbol("delete_history"), impl.symbol("parse_delete_body")], verified_by = [impl.symbol("delete_seq_cap_and_body_errors"), impl.symbol("delete_is_rate_limited_per_user")] }
 impl.Bind(ref.component("sync").operation("sse_events")) { code = [impl.symbol("sse_stream")], verified_by = [impl.symbol("sse_events_on_writes")] }
-impl.Bind(ref.component("identity").operation("remove_device")) { code = [impl.symbol("delete_device", file = "crates/core/src/auth.rs")] }
+impl.Bind(ref.component("sync").operation("delete_tabs_doc")) { code = [impl.symbol("delete_tabs_doc")] }
+impl.Bind(ref.component("identity").operation("remove_device")) {
+    code = [impl.symbol("remove_device"), impl.symbol("RemovedDevice"), impl.symbol("delete_device", file = "crates/core/src/auth.rs")]
+    verified_by = [impl.symbol("deleting_the_device_revokes_its_link_and_tokens"), impl.symbol("admin_device_delete_revokes_link_tokens_and_tabs_doc")]
+}
 
 impl.Bind(ref.invariant("doc_writes_no_lost_update")) { verified_by = [impl.symbol("sync_docs_lww"), impl.symbol("sync_doc_revisions")] }
 impl.Bind(ref.invariant("history_seq_never_reused")) { verified_by = [impl.symbol("pull_cursor_survives_deletes")] }
 impl.Bind(ref.invariant("history_delete_never_opens_payloads")) { verified_by = [impl.symbol("history_delete_never_opens_payloads"), impl.symbol("delete_never_depends_on_payload_content")] }
-impl.Bind(ref.invariant("device_delete_revokes_everything")) { verified_by = [impl.symbol("deleting_the_device_revokes_its_link_and_tokens")] }
+impl.Bind(ref.invariant("device_delete_revokes_everything")) { verified_by = [impl.symbol("deleting_the_device_revokes_its_link_and_tokens"), impl.symbol("admin_device_delete_revokes_link_tokens_and_tabs_doc")] }

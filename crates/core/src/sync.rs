@@ -85,6 +85,26 @@ pub fn tabs_domain(device_id: Uuid) -> String {
     s
 }
 
+/// Delete a device's `tabs:<id>` doc and that doc's revisions (part of the device-delete
+/// cascade, see [`crate::auth::remove_device`]).
+pub async fn delete_tabs_doc(
+    conn: &mut sqlx::PgConnection,
+    users: &[Uuid],
+    device_id: Uuid,
+) -> ApiResult<()> {
+    let domain = tabs_domain(device_id);
+    for table in ["sync_docs", "sync_doc_revisions"] {
+        sqlx::query(&format!(
+            "DELETE FROM {table} WHERE domain = $1 AND user_id = ANY($2)"
+        ))
+        .bind(&domain)
+        .bind(users)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
 /// A validated sync domain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Domain {

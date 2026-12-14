@@ -33,15 +33,15 @@ security.Bind(ref.component("intelligence").state("settings")) { integrity = "va
 ael.Invariant("staged_override_fails_closed") {
     category = "safety"
     title = "Staged Jev override fails closed"
-    statement = "The jev_override block is served only to accounts in its email list (empty list = all) whose User-Agent Copper/<ver> is >= min_version; a missing or unparseable User-Agent gets the primary. When a primary exists it is attached as jev.fallback."
+    statement = "The jev_override block is served only to accounts in its email list (empty list = all) whose User-Agent Copper/<ver> is >= min_version; a missing or unparseable User-Agent gets the primary. The primary is attached as jev.fallback."
     scope = [ref.component("intelligence")]
-    assumes = [ref.assumption("staged_override_is_scoped")]
 }
 
-ael.Assumption("staged_override_is_scoped") {
-    title = "Admins scope staged overrides"
-    statement = "An override is stored with an email list or a min_version."
-    if_broken = "With neither, JevOverride::matches is true for every account: the 'staged' endpoint becomes a full cut-over, and with no primary key stored there is no fallback block at all."
+ael.Invariant("staged_override_is_scoped") {
+    category = "safety"
+    title = "Staged overrides are scoped and backed by a primary"
+    statement = "apply never stores a jev_override with neither emails nor min_version (min_version 0 is the explicit every-Copper form), nor one without a primary jev to fall back to (setting it or clearing jev while it is stored is 400), so a staged endpoint never becomes a silent full cut-over without fallback."
+    scope = [ref.component("intelligence")]
 }
 
 ael.Invariant("intelligence_requires_session") {
@@ -87,8 +87,8 @@ ael.Operation(ref.component("intelligence"), "apply") {
     writes = [ref.component("intelligence").state("settings")]
     calls = [ref.component("crypto").operation("seal")]
     effects = ["io"]
-    errors = {BadRequest = "Invalid URL, model, key length, email list (> MAX_EMAILS), min_version or max_turns; nothing written."}
-    preserves = [ref.invariant("router_url_never_defaulted"), ref.invariant("admin_surfaces_never_return_secrets")]
+    errors = {BadRequest = "Invalid URL, model, key length, email list (> MAX_EMAILS), min_version or max_turns; a jev_override with no emails and no min_version or without a primary jev; nothing written."}
+    preserves = [ref.invariant("router_url_never_defaulted"), ref.invariant("admin_surfaces_never_return_secrets"), ref.invariant("staged_override_is_scoped")]
 }
 
 ael.Operation(ref.component("intelligence"), "clear") {
@@ -121,8 +121,9 @@ impl.Bind(ref.component("intelligence").operation("serve_user_view")) {
 }
 
 impl.Bind(ref.invariant("staged_override_fails_closed")) {
-    verified_by = [impl.symbol("staged_override_gates_by_email_and_version_with_fallback"), impl.symbol("parses_copper_user_agent_and_compares_versions")]
+    verified_by = [impl.symbol("staged_override_gates_by_email_and_version_with_fallback"), impl.symbol("parses_copper_user_agent_and_compares_versions"), impl.symbol("staged_override_and_telemetry_over_http")]
 }
+impl.Bind(ref.invariant("staged_override_is_scoped")) { verified_by = [impl.symbol("staged_override_and_telemetry_over_http")] }
 impl.Bind(ref.invariant("intelligence_requires_session")) {
     verified_by = [impl.symbol("intelligence_keys_end_to_end"), impl.symbol("intelligence_works_with_access_keys_and_survives_wrong_master_key")]
 }

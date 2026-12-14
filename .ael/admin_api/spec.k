@@ -62,7 +62,6 @@ ael.Invariant("admin_login_constant_work") {
     category = "security"
     title = "Admin login is constant-work and rate limited"
     statement = "Unknown email and wrong password are identical and do the same Argon2id work; login has its own per-IP bucket."
-    description = "Test gap: admin_login_is_rate_limited_separately guards the separate bucket only; nothing asserts equal work for an unknown admin email."
     scope = [ref.component("admin_api")]
 }
 
@@ -98,8 +97,8 @@ ael.Operation(ref.component("admin_api"), "update_user") {
     interface = ref.interface("admin_http")
     title = "Disable / delete / reset user"
     statement = "PATCH / DELETE /admin/api/users/{id} and reset-password: writes users, revokes all sessions, revokes the user in the hub at once and disconnects or deletes the Canvas Cloud user through the link outbox."
-    calls = [ref.component("admin_api").operation("authenticate_admin"), ref.component("device_agent").operation("revoke")]
-    writes = [ref.component("identity").state("sessions"), ref.component("admin_api").state("admin_audit")]
+    calls = [ref.component("admin_api").operation("authenticate_admin"), ref.component("identity").operation("revoke_sessions"), ref.component("device_agent").operation("revoke")]
+    writes = [ref.component("admin_api").state("admin_audit")]
     effects = ["io"]
     preserves = [ref.invariant("disable_reaches_hub"), ref.invariant("admin_mutations_audited")]
 }
@@ -107,10 +106,9 @@ ael.Operation(ref.component("admin_api"), "update_user") {
 ael.Operation(ref.component("admin_api"), "delete_device") {
     interface = ref.interface("admin_http")
     title = "Delete device (admin)"
-    statement = "DELETE /admin/api/devices/{id}: second copy of the device-delete cascade (devices row, tabs doc + revisions, revoke_device) plus an audit row."
-    description = "Test gap: deleting_the_device_revokes_its_link_and_tokens drives DELETE /v1/devices only; tests/admin.rs deletes a device via the admin API but asserts neither the tabs doc nor the agent link/token revocation."
-    calls = [ref.component("admin_api").operation("authenticate_admin"), ref.component("device_agent").operation("revoke_device")]
-    writes = [ref.component("identity").state("sessions"), ref.component("sync").state("sync_docs"), ref.component("admin_api").state("admin_audit")]
+    statement = "DELETE /admin/api/devices/{id}: runs the shared device-delete cascade (auth::remove_device) for any user (or ?user_id=) plus an audit row, then applies the revocation to the hub."
+    calls = [ref.component("admin_api").operation("authenticate_admin"), ref.component("identity").operation("remove_device")]
+    writes = [ref.component("admin_api").state("admin_audit")]
     effects = ["io"]
     preserves = [ref.invariant("device_delete_revokes_everything"), ref.invariant("admin_mutations_audited")]
 }
@@ -137,10 +135,13 @@ impl.Bind(ref.component("admin_api").operation("guard")) { code = [impl.symbol("
 impl.Bind(ref.component("admin_api").operation("authenticate_admin")) { code = [impl.symbol("AdminSession::from_request_parts")], verified_by = [impl.symbol("cookie_parsing")] }
 impl.Bind(ref.component("admin_api").operation("admin_login")) { code = [impl.symbol("login", file = "crates/copper-cloud/src/admin_api.rs"), impl.symbol("session_cookie")] }
 impl.Bind(ref.component("admin_api").operation("update_user")) { code = [impl.symbol("update_user"), impl.symbol("delete_user"), impl.symbol("reset_user_password")] }
-impl.Bind(ref.component("admin_api").operation("delete_device")) { code = [impl.symbol("delete_device", file = "crates/copper-cloud/src/admin_api.rs")] }
+impl.Bind(ref.component("admin_api").operation("delete_device")) {
+    code = [impl.symbol("delete_device", file = "crates/copper-cloud/src/admin_api.rs")]
+    verified_by = [impl.symbol("admin_device_delete_revokes_link_tokens_and_tabs_doc")]
+}
 impl.Bind(ref.component("admin_api").operation("put_intelligence")) { code = [impl.symbol("put_intelligence")] }
 
 impl.Bind(ref.invariant("admin_csrf_and_session")) { verified_by = [impl.symbol("login_logout_me_and_csrf")] }
 impl.Bind(ref.invariant("admin_cookie_secure")) { verified_by = [impl.symbol("secure_cookie_unless_tls_off")] }
 impl.Bind(ref.invariant("admin_mutations_audited")) { verified_by = [impl.symbol("access_keys_crud_and_settings")] }
-impl.Bind(ref.invariant("admin_login_constant_work")) { verified_by = [impl.symbol("admin_login_is_rate_limited_separately")] }
+impl.Bind(ref.invariant("admin_login_constant_work")) { verified_by = [impl.symbol("admin_login_is_rate_limited_separately"), impl.symbol("admin_login_unknown_email_does_the_same_work")] }

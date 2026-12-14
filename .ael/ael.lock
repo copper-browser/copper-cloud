@@ -14,6 +14,15 @@
         }
       }
     },
+    "invariant.access_mode_fails_closed": {
+      "verifier_symbols": {
+        "crates::copper-cloud::tests::access::invalid_access_mode_fails_closed": {
+          "file": "crates/copper-cloud/tests/access.rs",
+          "signature_hash": "e35731a32af6c35257ae8f4bb528320f9abf01ead331142703596925781e8ddf",
+          "body_hash": "5f4ec13de52ec35b11f11fdc4a90c6b0fb0669a124f48b12cb26d8d0b3ce0df9"
+        }
+      }
+    },
     "invariant.admin_cookie_secure": {
       "verifier_symbols": {
         "crates::copper-cloud::tests::admin::secure_cookie_unless_tls_off": {
@@ -38,6 +47,11 @@
           "file": "crates/copper-cloud/tests/admin.rs",
           "signature_hash": "a2738e9d49f04605ba590e3aaf7915a2d6b57b4d2404b408fe98b67697b4e4df",
           "body_hash": "19982ea8ea3d02bb8811ca39ab0f15b5c8dc8c1364f4ea29533748233942fef8"
+        },
+        "crates::copper-cloud::tests::admin::admin_login_unknown_email_does_the_same_work": {
+          "file": "crates/copper-cloud/tests/admin.rs",
+          "signature_hash": "8b13fa9239f19f6568e124392ae9d667fbab59ec7023e54bdaaabbb1516674aa",
+          "body_hash": "e356f6fe66e83740e837ea54c52d13567ae88359204d6f1446f07e24c66f6136"
         }
       }
     },
@@ -132,6 +146,11 @@
     },
     "invariant.device_delete_revokes_everything": {
       "verifier_symbols": {
+        "crates::copper-cloud::tests::device_agent::admin_device_delete_revokes_link_tokens_and_tabs_doc": {
+          "file": "crates/copper-cloud/tests/device_agent.rs",
+          "signature_hash": "a42c489f5c45643b08b9cdeaff97ce1ca9cae79fa118c94d5a5f3e1fb2c411f4",
+          "body_hash": "b4a9f115c4e155f42729181b240d7ed6748b1cbf46f57578d04a44731b350186"
+        },
         "crates::copper-cloud::tests::device_agent::deleting_the_device_revokes_its_link_and_tokens": {
           "file": "crates/copper-cloud/tests/device_agent.rs",
           "signature_hash": "b15e563dd156b34a6452bbac994deb0c31588cdfdf0990248ed2c7240f5bdc65",
@@ -219,7 +238,7 @@
         "crates::copper-cloud::tests::intelligence::intelligence_works_with_access_keys_and_survives_wrong_master_key": {
           "file": "crates/copper-cloud/tests/intelligence.rs",
           "signature_hash": "de6aa2159744d4e4de66f566771985c3423b7a30bd4b5d6b7adbe899147d5043",
-          "body_hash": "a8f5c83e224452a85d683021c8fa13205e2bc0b337ac745879798d2335788585"
+          "body_hash": "7562af81a7dc1fcc9bc519bdc71a66ae9c7885205aee50de700b9ea5cffb8ecb"
         }
       }
     },
@@ -326,7 +345,7 @@
         "crates::copper-cloud::tests::intelligence::configured_router_url_is_preserved_and_never_defaulted": {
           "file": "crates/copper-cloud/tests/intelligence.rs",
           "signature_hash": "c6a2cbc7cd7ff55c582d772453313002939699509d3d87a99a051a6c90c5423f",
-          "body_hash": "d2a5a06bc47528cb3a19bb3cc89f2fca4f12d328ab9afc7c8015aae3ad3d596b"
+          "body_hash": "77aa9dca922979a606ad3136b4cdeb0858b146548f529efcf5e8b8dc48a260ed"
         },
         "crates::core::src::intelligence::tests::router_url_is_required_for_a_new_block_and_kept_after": {
           "file": "crates/core/src/intelligence.rs",
@@ -384,6 +403,11 @@
     },
     "invariant.staged_override_fails_closed": {
       "verifier_symbols": {
+        "crates::copper-cloud::tests::intelligence::staged_override_and_telemetry_over_http": {
+          "file": "crates/copper-cloud/tests/intelligence.rs",
+          "signature_hash": "4722a127d8d19db29f2397bfe50250720fcf05d18298a546ff4677b89d4ab31d",
+          "body_hash": "02968d89f492bc008b909a3ae9b00e79be7e29421b71332e15e4349174c41fec"
+        },
         "crates::core::src::intelligence::tests::parses_copper_user_agent_and_compares_versions": {
           "file": "crates/core/src/intelligence.rs",
           "signature_hash": "4b7d343d33d9b2d3ae46a6f6926313e3b85b6be73ddd326073edf8aafbf8e112",
@@ -393,6 +417,15 @@
           "file": "crates/core/src/intelligence.rs",
           "signature_hash": "a8210314afcaffba9c18a05e52c68c7911b9a9c741663294c89e32b3e115e5e6",
           "body_hash": "aa4da911397667a25c50d7610ed20dcdab5bbd2b2a17d0c26673f0c9532f8def"
+        }
+      }
+    },
+    "invariant.staged_override_is_scoped": {
+      "verifier_symbols": {
+        "crates::copper-cloud::tests::intelligence::staged_override_and_telemetry_over_http": {
+          "file": "crates/copper-cloud/tests/intelligence.rs",
+          "signature_hash": "4722a127d8d19db29f2397bfe50250720fcf05d18298a546ff4677b89d4ab31d",
+          "body_hash": "02968d89f492bc008b909a3ae9b00e79be7e29421b71332e15e4349174c41fec"
         }
       }
     },
@@ -610,6 +643,13 @@
         "crates::copper-cloud::src::admin_api::delete_device": {
           "file": "crates/copper-cloud/src/admin_api.rs",
           "signature_hash": "1b4ff97ed2c37677236ca50b08c59a0d17fdffb5a08006d12260a7aa2a61a03f"
+        }
+      },
+      "verifier_symbols": {
+        "crates::copper-cloud::tests::device_agent::admin_device_delete_revokes_link_tokens_and_tabs_doc": {
+          "file": "crates/copper-cloud/tests/device_agent.rs",
+          "signature_hash": "a42c489f5c45643b08b9cdeaff97ce1ca9cae79fa118c94d5a5f3e1fb2c411f4",
+          "body_hash": "b4a9f115c4e155f42729181b240d7ed6748b1cbf46f57578d04a44731b350186"
         }
       }
     },
@@ -898,9 +938,44 @@
     },
     "operation.identity::remove_device": {
       "signatures": {
+        "crates::core::src::auth::RemovedDevice": {
+          "file": "crates/core/src/auth.rs",
+          "signature_hash": "46e08a046ccc6dbab2547bb1819708958b24b47d47279bfaa036bda855b34cf8"
+        },
         "crates::core::src::auth::delete_device": {
           "file": "crates/core/src/auth.rs",
           "signature_hash": "5bea779d76305ef0ad8b73a5225adbabf95aab32ecc3cab4c02b49dbc3081e9e"
+        },
+        "crates::core::src::auth::remove_device": {
+          "file": "crates/core/src/auth.rs",
+          "signature_hash": "bb0c6366343e6e534feaaa6460e18c221368321361f5f9ca494ea3d82b406461"
+        }
+      },
+      "verifier_symbols": {
+        "crates::copper-cloud::tests::device_agent::admin_device_delete_revokes_link_tokens_and_tabs_doc": {
+          "file": "crates/copper-cloud/tests/device_agent.rs",
+          "signature_hash": "a42c489f5c45643b08b9cdeaff97ce1ca9cae79fa118c94d5a5f3e1fb2c411f4",
+          "body_hash": "b4a9f115c4e155f42729181b240d7ed6748b1cbf46f57578d04a44731b350186"
+        },
+        "crates::copper-cloud::tests::device_agent::deleting_the_device_revokes_its_link_and_tokens": {
+          "file": "crates/copper-cloud/tests/device_agent.rs",
+          "signature_hash": "b15e563dd156b34a6452bbac994deb0c31588cdfdf0990248ed2c7240f5bdc65",
+          "body_hash": "fa58394d3c9221d7ec7c379890f6c1ee33c3a144f80be819270a88a485b92134"
+        }
+      }
+    },
+    "operation.identity::revoke_sessions": {
+      "signatures": {
+        "crates::core::src::auth::revoke_sessions": {
+          "file": "crates/core/src/auth.rs",
+          "signature_hash": "c54337a3d66377bcc2da72fda57cab14797e08e4194ac9f9afb38c44c90bed55"
+        }
+      },
+      "verifier_symbols": {
+        "crates::copper-cloud::tests::device_agent::admin_api_disable_and_delete_close_the_users_streams_and_calls": {
+          "file": "crates/copper-cloud/tests/device_agent.rs",
+          "signature_hash": "97346c932b312e71d2034d2a14055d24505e2944fee57df18b3b3c7497fafcc0",
+          "body_hash": "a979988548e7346cb9cc18db3254df5f109bcdc494245e3bf116cf6ac0403ea2"
         }
       }
     },
@@ -996,6 +1071,14 @@
           "file": "crates/copper-cloud/tests/history_delete.rs",
           "signature_hash": "61a67a9e8179159acbc77cb7c3ea949dc72af9865af64798b2a7309065e697eb",
           "body_hash": "900f0fd91775456ce824f0333dd0c71e7676dcc871f8cfaeb272fa44a8a225eb"
+        }
+      }
+    },
+    "operation.sync::delete_tabs_doc": {
+      "signatures": {
+        "crates::core::src::sync::delete_tabs_doc": {
+          "file": "crates/core/src/sync.rs",
+          "signature_hash": "0251a5cdb044c55f8564869f19b461c38e52e4c22143263efb1ce67f68836aa5"
         }
       }
     },

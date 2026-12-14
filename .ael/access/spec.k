@@ -13,10 +13,11 @@ ael.Config(ref.component("identity"), "access_mode") {
     statement = "server_settings.access_mode: open accepts the shared instance key and access keys; directory accepts only per-person access keys. No row means open; fresh installs (install.sh / Terraform) write directory. Cached 5 s per process."
 }
 
-ael.Assumption("access_mode_row_well_formed") {
-    title = "access_mode row is well formed"
-    statement = "server_settings.access_mode holds the JSON string open or directory."
-    if_broken = "access::load_access_mode treats any unparseable value as open (warn log only): a corrupted or hand-edited row silently re-opens a directory-mode instance to the shared instance key."
+ael.Invariant("access_mode_fails_closed") {
+    category = "security"
+    title = "A corrupt access_mode fails closed"
+    statement = "access::load_access_mode accepts only the JSON strings open or directory (no row = open); any other value is an error like an unreadable database, so a corrupted or hand-edited row never re-opens a directory-mode instance to the shared instance key."
+    scope = [ref.component("identity")]
 }
 
 ael.Invariant("gate_before_v1") {
@@ -24,7 +25,6 @@ ael.Invariant("gate_before_v1") {
     title = "Gate before /v1"
     statement = "Every /v1 request except POST /v1/auth/pair, the SSO routes, POST /v1/agents/pair and /v1/agent/* carries an accepted X-Copper-Instance credential (instance key only in open mode, compared in constant time; or an unrevoked, unexpired access key by SHA-256), else 401 instance_key before any body is read. If the mode cannot be read and nothing is cached the gate fails closed (500)."
     scope = [ref.component("core_app")]
-    assumes = [ref.assumption("access_mode_row_well_formed")]
 }
 
 ael.Invariant("paired_devices_individually_revocable") {
@@ -131,7 +131,16 @@ ael.Operation(ref.component("identity"), "current_access_mode") {
     statement = "access::access_mode: the cached mode, reloaded from server_settings after the 5 s TTL."
     reads = [ref.component("identity").state("access_mode_cache")]
     effects = ["io"]
-    errors = {Internal = "Database unreadable and nothing cached: the gate fails closed."}
+    errors = {Internal = "Database unreadable or access_mode row invalid, and nothing cached: the gate fails closed."}
+    preserves = [ref.invariant("access_mode_fails_closed")]
+}
+
+ael.Operation(ref.component("identity"), "revoke_sessions") {
+    title = "Revoke a user's sessions"
+    statement = "auth::revoke_sessions: deletes every session of a user (admin disable and password reset, CLI disable/reset, logout all) inside the caller's transaction."
+    writes = [ref.component("identity").state("sessions")]
+    effects = ["io"]
+    preserves = [ref.invariant("session_bound_requests")]
 }
 
 ael.Operation(ref.component("identity"), "lookup_access_key") {
@@ -225,12 +234,14 @@ impl.Bind(ref.component("core_app").operation("auth_rate_limit")) {
 }
 impl.Bind(ref.component("identity").operation("current_access_mode")) { code = [impl.symbol("access_mode")], verified_by = [impl.symbol("cache_expires_and_clears")] }
 impl.Bind(ref.component("identity").operation("lookup_access_key")) { code = [impl.symbol("lookup_access_key")] }
+impl.Bind(ref.component("identity").operation("revoke_sessions")) { code = [impl.symbol("revoke_sessions")], verified_by = [impl.symbol("admin_api_disable_and_delete_close_the_users_streams_and_calls")] }
 impl.Bind(ref.component("identity").operation("authenticate_session")) { code = [impl.symbol("AuthUser::from_request_parts")] }
 impl.Bind(ref.component("identity").operation("login")) { code = [impl.symbol("login", file = "crates/core/src/auth.rs"), impl.symbol("verify_password")] }
 impl.Bind(ref.component("identity").operation("signup")) { code = [impl.symbol("signup"), impl.symbol("check_signup_gate")] }
 impl.Bind(ref.component("identity").operation("redeem_pairing")) { code = [impl.symbol("pair")] }
 impl.Bind(ref.component("identity").operation("sso_sign_in")) { code = [impl.symbol("sso_sign_in"), impl.symbol("check_claims")] }
 
+impl.Bind(ref.invariant("access_mode_fails_closed")) { verified_by = [impl.symbol("invalid_access_mode_fails_closed")] }
 impl.Bind(ref.invariant("gate_before_v1")) {
     verified_by = [impl.symbol("directory_mode_gate"), impl.symbol("open_mode_accepts_instance_key_and_access_keys"), impl.symbol("access_mode_is_cached_for_the_ttl")]
 }

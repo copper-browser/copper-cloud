@@ -2,10 +2,25 @@
 
 Newest first. Each release also has fuller notes in `docs/vX.Y.Z.md`.
 
+## Unreleased
+
+Hardening found by the AEL spec review. No migrations.
+
+- **Access mode fails closed**: a `server_settings.access_mode` row that is neither `open` nor
+  `directory` now makes the gate answer 500 (like an unreadable database) instead of silently
+  re-opening the instance to the shared instance key.
+- **Staged Jev guard**: `PUT /admin/api/intelligence` / `copper-cloud intelligence set` refuse a
+  `jev_override` with neither emails nor `min_version` (use `min_version "0"` for every Copper)
+  and an override without a primary `jev` to fall back to (`400`).
+- **One device-delete cascade**: `DELETE /v1/devices/{id}` and `DELETE /admin/api/devices/{id}`
+  share `auth::remove_device` (sessions, `tabs:<id>` doc + revisions, agent link + tokens).
+- **Portal**: the AI keys page shows and edits the staged Jev and the Agent Telemetry collector.
+
 ## 0.14.0
 
 Staged Jev rollout, automatic fallback payload, and explicit Agent Telemetry collector configuration
-(`0017_intelligence_jev_rollout`). Additive migration; upgrading from 0.13.x is a binary swap.
+([notes](docs/v0.14.0.md), `0017_intelligence_jev_rollout`). Additive migration; upgrading from
+0.13.x is a binary swap.
 
 - **Staged Jev override** (`GET /v1/intelligence`, `PUT /admin/api/intelligence`,
   `copper-cloud intelligence set --jev-override-*` / `clear --jev-override`): optional alternate

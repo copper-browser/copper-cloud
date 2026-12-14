@@ -42,7 +42,9 @@ export function IntelligenceView() {
         <>
           <SharingSection intel={intel} data={data} />
           <JevSection intel={intel} data={data} />
+          <StagedJevSection intel={intel} data={data} />
           <RouterSection intel={intel} data={data} />
+          <TelemetrySection intel={intel} data={data} />
           <AgentSection intel={intel} data={data} />
         </>
       )}
@@ -99,7 +101,7 @@ function updatedBy(by: string | null) {
 function SharingSection({ intel, data }: { intel: Intel; data: IntelligenceSettings }) {
   const [pending, setPending] = useState(false);
   const switchId = useId();
-  const anySet = !!(data.jev || data.router);
+  const anySet = !!(data.jev || data.jev_override || data.router || data.telemetry);
 
   async function toggle(enabled: boolean) {
     setPending(true);
@@ -213,6 +215,8 @@ function KeyForm({
   onRemove,
   removeTitle,
   removeDescription,
+  keyOptional,
+  removable = stored !== undefined,
 }: {
   stored: string | undefined;
   fields: React.ReactNode;
@@ -220,6 +224,10 @@ function KeyForm({
   onRemove: () => Promise<void>;
   removeTitle: string;
   removeDescription: string;
+  /** The block works without a key (telemetry collector). */
+  keyOptional?: boolean;
+  /** Show Remove (default: a key is stored). */
+  removable?: boolean;
 }) {
   const [key, setKey] = useState("");
   const [keyError, setKeyError] = useState<string>();
@@ -230,7 +238,7 @@ function KeyForm({
     event.preventDefault();
     if (pending) return;
     const trimmed = key.trim();
-    if (stored === undefined && !trimmed) {
+    if (stored === undefined && !trimmed && !keyOptional) {
       setKeyError("Paste the key to turn this on.");
       return;
     }
@@ -254,7 +262,11 @@ function KeyForm({
         onChange={setKey}
         secret
         placeholder={
-          stored === undefined ? "Paste the key" : "Leave blank to keep the stored key"
+          stored !== undefined
+            ? "Leave blank to keep the stored key"
+            : keyOptional
+              ? "Optional"
+              : "Paste the key"
         }
         hint="Write-only: the server never shows a stored key again."
         error={keyError}
@@ -264,7 +276,7 @@ function KeyForm({
         <Button type="submit" disabled={pending}>
           {pending ? "Saving…" : "Save"}
         </Button>
-        {stored !== undefined && (
+        {removable && (
           <Button type="button" variant="outline" onClick={() => setConfirmOpen(true)}>
             Remove
           </Button>
@@ -384,6 +396,151 @@ function RouterSection({ intel, data }: { intel: Intel; data: IntelligenceSettin
             value={url}
             onChange={setUrl}
             placeholder="https://llm.example.com"
+            error={error}
+          />
+        }
+      />
+    </Section>
+  );
+}
+
+const isVersion = (v: string) => /^\d+(\.\d+)*$/.test(v);
+
+function StagedJevSection({ intel, data }: { intel: Intel; data: IntelligenceSettings }) {
+  const o = data.jev_override;
+  const [endpoint, setEndpoint] = useState(o?.endpoint ?? "");
+  const [model, setModel] = useState(o?.model ?? "");
+  const [emails, setEmails] = useState(o?.emails.join(", ") ?? "");
+  const [minVersion, setMinVersion] = useState(o?.min_version ?? "");
+  const [errors, setErrors] = useState<{ endpoint?: string; scope?: string }>({});
+
+  return (
+    <Section
+      id="staged-jev-title"
+      title="Staged Jev"
+      description="Try a new Jev key or endpoint on some people or newer Coppers first. They fall back to the main Jev above if it fails."
+    >
+      <KeyForm
+        stored={o ? o.key_last4 : undefined}
+        removeTitle="Remove the staged Jev?"
+        removeDescription="Everyone goes back to the main Jev on their next refresh."
+        onRemove={async () => {
+          const next = await api.intelligence.update({ jev_override: null });
+          intel.mutate(() => next);
+          toast.success("Staged Jev removed");
+        }}
+        onSave={async (key) => {
+          const list = emails.split(/[\s,]+/).filter(Boolean);
+          const version = minVersion.trim();
+          const next: typeof errors = {};
+          if (!data.jev) next.scope = "Set the main Jev key first: it is the fallback.";
+          else if (!list.length && !version)
+            next.scope = "Add emails or a minimum version (0 = every Copper).";
+          else if (version && !isVersion(version))
+            next.scope = "Versions are dot-separated numbers, e.g. 1.0.20261209.138.";
+          if (endpoint.trim() && !isUrl(endpoint))
+            next.endpoint = "Use an http(s):// URL.";
+          setErrors(next);
+          if (next.scope || next.endpoint) return false;
+          return save(
+            intel,
+            {
+              jev_override: {
+                key,
+                endpoint: endpoint.trim() || undefined,
+                model: model.trim() || undefined,
+                emails: list,
+                min_version: version,
+              },
+            },
+            "Staged Jev saved",
+          );
+        }}
+        fields={
+          <>
+            <div className="grid gap-4 @xl:grid-cols-[minmax(0,1fr)_180px]">
+              <Field
+                label="Endpoint"
+                value={endpoint}
+                onChange={setEndpoint}
+                placeholder={data.defaults.jev_endpoint}
+                error={errors.endpoint}
+              />
+              <Field
+                label="Model"
+                value={model}
+                onChange={setModel}
+                placeholder={data.defaults.jev_model}
+              />
+            </div>
+            <div className="grid gap-4 @xl:grid-cols-[minmax(0,1fr)_180px]">
+              <Field
+                label="Emails"
+                value={emails}
+                onChange={setEmails}
+                placeholder="ana@example.com, bo@example.com"
+                hint={
+                  errors.scope ? undefined : "Blank = everyone on the minimum version."
+                }
+                error={errors.scope}
+              />
+              <Field
+                label="Minimum Copper version"
+                value={minVersion}
+                onChange={setMinVersion}
+                placeholder="1.0.20261209.138"
+              />
+            </div>
+          </>
+        }
+      />
+    </Section>
+  );
+}
+
+function TelemetrySection({ intel, data }: { intel: Intel; data: IntelligenceSettings }) {
+  const [endpoint, setEndpoint] = useState(data.telemetry?.endpoint ?? "");
+  const [error, setError] = useState<string>();
+
+  return (
+    <Section
+      id="telemetry-title"
+      title="Agent telemetry"
+      description="Where Coppers send agent telemetry. Nothing is sent until you set a collector here."
+    >
+      <KeyForm
+        stored={data.telemetry?.key_last4 ?? undefined}
+        keyOptional
+        removable={!!data.telemetry}
+        removeTitle="Remove the telemetry collector?"
+        removeDescription="Coppers stop sending agent telemetry on their next refresh."
+        onRemove={async () => {
+          const next = await api.intelligence.update({ telemetry: null });
+          intel.mutate(() => next);
+          toast.success("Telemetry collector removed");
+        }}
+        onSave={async (key) => {
+          if (!endpoint.trim() && !data.telemetry) {
+            setError("Enter the collector URL.");
+            return false;
+          }
+          if (endpoint.trim() && !isUrl(endpoint)) {
+            setError("Use an http(s):// URL.");
+            return false;
+          }
+          setError(undefined);
+          return save(
+            intel,
+            { telemetry: { key, endpoint: endpoint.trim() || undefined } },
+            "Telemetry collector saved",
+          );
+        }}
+        fields={
+          <Field
+            label="Collector URL"
+            value={endpoint}
+            onChange={setEndpoint}
+            placeholder="https://collector.example.com/v1/telemetry"
             error={error}
           />
         }

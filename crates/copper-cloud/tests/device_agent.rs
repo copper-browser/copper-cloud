@@ -1421,6 +1421,73 @@ async fn deleting_the_device_revokes_its_link_and_tokens() {
 }
 
 #[tokio::test]
+async fn admin_device_delete_revokes_link_tokens_and_tabs_doc() {
+    let s = start().await;
+    s.create_admin().await;
+    let c = s.admin_login().await;
+    let p = phone(&s, "ada@example.com").await;
+    let id = register_ok(&s, &p).await["id"].as_str().unwrap().to_owned();
+    let token = token_of(&mint(&s, &p, "phi").await);
+    let (mut dev, _) = connect(&s, &p, &id).await;
+    let tabs = format!("/v1/sync/docs/tabs:{}", p.device_id);
+    for version in [0, 1] {
+        let body =
+            json!({ "base_version": version, "payload": copper_cloud_core::ids::b64_std(b"{}") });
+        let r = s
+            .authed(Method::PUT, &tabs, &p)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+    }
+
+    let r = s
+        .admin(
+            Method::DELETE,
+            &format!("devices/{}", p.device_id),
+            Some(&c),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(json_of(r).await, json!({ "ok": true, "deleted": 1 }));
+    // The stream is closed, the token refused, the link revoked …
+    assert_eq!(dev.next_event().await.unwrap().name, "revoked");
+    let r = agent(&s, Method::GET, "/v1/agent/status", &token)
+        .send()
+        .await
+        .unwrap();
+    expect_error(r, 401, "agent_token").await;
+    let mac = second_device(&s, "ada@example.com").await;
+    assert_eq!(get_link(&s, &mac, &id).await["revoked"], true);
+    let r = s
+        .authed(Method::GET, "/v1/me/agent-tokens", &mac)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(json_of(r).await, json!([]));
+    // … the device's session is gone, and so are its tabs doc and that doc's revisions.
+    let r = s
+        .authed(Method::GET, "/v1/auth/me", &p)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    let r = s.authed(Method::GET, &tabs, &mac).send().await.unwrap();
+    assert_eq!(r.status(), 404);
+    let left: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM sync_docs WHERE domain LIKE 'tabs:%')
+              + (SELECT count(*) FROM sync_doc_revisions WHERE domain LIKE 'tabs:%')",
+    )
+    .fetch_one(&s.state.db)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[tokio::test]
 async fn large_frames_bodies_are_accepted() {
     let s = start().await;
     let p = phone(&s, "ada@example.com").await;

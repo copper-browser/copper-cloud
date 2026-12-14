@@ -23,6 +23,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::audit::{clean_url, Actor};
 use crate::auth::AuthUser;
 use crate::crypto::Crypto;
 use crate::error::{ApiError, ApiResult};
@@ -44,40 +45,9 @@ const AAD_JEV_OVERRIDE: &[u8] = b"intelligence:jev_override";
 const AAD_ROUTER: &[u8] = b"intelligence:router";
 const AAD_TELEMETRY: &[u8] = b"intelligence:telemetry";
 const MAX_KEY_LEN: usize = 4096;
-const MAX_URL_LEN: usize = 2048;
 const MAX_MODEL_LEN: usize = 200;
 const MAX_VERSION_LEN: usize = 64;
 const MAX_EMAILS: usize = 500;
-
-/// Who changed the settings (audit + `updated_by`).
-#[derive(Clone, Debug)]
-pub enum Actor {
-    Admin { id: Uuid, email: String },
-    Cli,
-}
-
-impl Actor {
-    pub(crate) fn label(&self) -> &str {
-        match self {
-            Self::Admin { email, .. } => email,
-            Self::Cli => "cli",
-        }
-    }
-
-    pub(crate) fn admin_id(&self) -> Option<Uuid> {
-        match self {
-            Self::Admin { id, .. } => Some(*id),
-            Self::Cli => None,
-        }
-    }
-
-    pub(crate) fn via(&self) -> &'static str {
-        match self {
-            Self::Admin { .. } => "admin_api",
-            Self::Cli => "cli",
-        }
-    }
-}
 
 /// Decrypted Jev settings.
 #[derive(Clone, Serialize)]
@@ -93,7 +63,8 @@ pub struct Jev {
 #[derive(Clone)]
 pub struct JevOverride {
     pub jev: Jev,
-    /// Lowercase emails eligible for the override. Empty = all signed-in accounts.
+    /// Lowercase emails eligible for the override. Empty = all signed-in accounts (then
+    /// `min_version` is set: [`apply`] never stores an override with neither).
     pub emails: Vec<String>,
     /// Minimum client version from `User-Agent: Copper/<ver>` (dot-separated integers).
     /// When set, missing/unparseable User-Agent fails closed (receives primary).
@@ -497,7 +468,8 @@ pub struct JevInput {
 
 /// Staged Jev override input; `None` fields keep stored values when updating an existing override.
 /// Passing `min_version: Some("")` clears the version gate; passing `emails: Some(vec![])`
-/// widens the gate to all signed-in accounts.
+/// clears the email list. The result must keep at least one of the two: an override for every
+/// Copper is `min_version: "0"`, never an accidental empty selector.
 #[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JevOverrideInput {
@@ -663,24 +635,6 @@ pub fn clean_key(raw: &str, what: &str) -> ApiResult<String> {
     Ok(key.to_owned())
 }
 
-/// Validate an `http(s)://` URL (no spaces, ≤ 2048 chars); a trailing `/` is dropped.
-pub fn clean_url(raw: &str, what: &str) -> ApiResult<String> {
-    let url = raw.trim().trim_end_matches('/');
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"));
-    let ok = url.len() <= MAX_URL_LEN
-        && rest.is_some_and(|r| !r.is_empty() && !r.starts_with('/'))
-        && url.bytes().all(|b| b.is_ascii_graphic());
-    if ok {
-        Ok(url.to_owned())
-    } else {
-        Err(ApiError::bad_request(format!(
-            "{what} must be an http(s):// URL"
-        )))
-    }
-}
-
 fn clean_model(raw: &str) -> ApiResult<String> {
     let m = raw.trim();
     if m.is_empty() || m.len() > MAX_MODEL_LEN || m.chars().any(char::is_control) {
@@ -774,6 +728,11 @@ fn merge_jev_override(
         (None, Some(c)) => c.min_version.clone(),
         (None, None) => None,
     };
+    if emails.is_empty() && min_version.is_none() {
+        return Err(ApiError::bad_request(
+            "jev_override needs emails or min_version (min_version \"0\" stages it for every Copper)",
+        ));
+    }
     Ok(JevOverride {
         jev,
         emails,
@@ -873,6 +832,14 @@ pub async fn apply(
             Some(o)
         }
     };
+    // A staged override always ships the primary as its fallback.
+    let touches_jev =
+        !matches!(update.jev, Change::Keep) || !matches!(update.jev_override, Change::Keep);
+    if touches_jev && jev_override.is_some() && jev.is_none() {
+        return Err(ApiError::bad_request(
+            "jev_override needs a primary jev to fall back to: set jev first, or clear jev_override",
+        ));
+    }
     let router = match &update.router {
         Change::Keep => current.router.clone(),
         Change::Clear => {
@@ -1166,14 +1133,6 @@ mod tests {
         assert!(clean_key("  sk-12345678  ", "k").is_ok());
         assert!(clean_key("short", "k").is_err());
         assert!(clean_key("sk 12345678", "k").is_err());
-        assert_eq!(
-            clean_url("https://llm.example.com/", "u").unwrap(),
-            "https://llm.example.com"
-        );
-        assert!(clean_url("ftp://x", "u").is_err());
-        assert!(clean_url("https://", "u").is_err());
-        assert!(clean_url("https:///path", "u").is_err());
-        assert!(clean_url("https://a b", "u").is_err());
         assert_eq!(clean_max_turns(1).unwrap(), 1);
         assert_eq!(clean_max_turns(500).unwrap(), 500);
         for bad in [0, -1, 501, i64::from(i32::MAX) + 1, i64::MIN] {

@@ -750,15 +750,41 @@ LiteLLM or Jev key. Same gate and session as every other `/v1` user endpoint (ga
   "updated_at": "2026-10-05T20:45:00Z",
   "agent": { "max_turns": 100 }
 }
+// 200 — a staged Jev override matches this account / Copper version (0.14.0+), and an
+// Agent Telemetry collector is set
+{
+  "jev": {
+    "key": "<staged Jev key>",
+    "endpoint": "https://staged.example.com/v1/systemone",
+    "model": "jev-latest",
+    "fallback": {
+      "key": "<primary Jev key>",
+      "endpoint": "https://api.typesafe.ai/v1/systemone",
+      "model": "jev-latest"
+    }
+  },
+  "router": null,
+  "updated_at": "2026-12-13T19:00:00Z",
+  "agent": null,
+  "telemetry": { "endpoint": "https://collector.example.com/v1/telemetry", "key": "<optional>" }
+}
 // 200 — no keys set, or the admin turned sharing off (the agent budget is still served)
 { "jev": null, "router": null, "updated_at": null, "agent": { "max_turns": 100 } }
 // 200 — nothing set at all
 { "jev": null, "router": null, "updated_at": null, "agent": null }
 ```
 
-- Exactly these four fields. Each block is an object or `null` independently (an instance
-  may share only a router key). `updated_at` (RFC 3339) changes whenever the admin changes
-  anything; clients can use it to notice rotation. It is `null` exactly when both blocks are.
+- These four fields, plus `telemetry` when a collector is set. Each block is an object or
+  `null` independently (an instance may share only a router key). `updated_at` (RFC 3339)
+  changes whenever the admin changes anything; clients can use it to notice rotation. It is
+  `null` exactly when no key is served.
+- Staged Jev (0.14.0+): when the admin stages a Jev override, accounts in its email list
+  and/or Coppers whose `User-Agent: Copper/<version>` is at least its minimum version get the
+  override as `jev`, with the primary Jev as `jev.fallback` (use it when the staged endpoint
+  fails). Everyone else, and any request without a parsable `User-Agent` when a minimum
+  version is set, gets the primary without `fallback`. Older Coppers ignore `fallback`.
+- `telemetry` (0.14.0+): the explicit Agent Telemetry collector (`endpoint`, optional `key`).
+  Send remote telemetry only while it is present; never derive a collector from `jev.endpoint`.
 - `router.url` is the gateway base URL without a trailing `/` (OpenAI-compatible:
   `POST {url}/v1/chat/completions` with `Authorization: Bearer {key}`).
 - `agent` (copper-cloud 0.7.0+) is the org-wide budget of tool-call rounds per question for

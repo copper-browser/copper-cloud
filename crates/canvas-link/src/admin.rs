@@ -16,33 +16,12 @@ use crate::settings::{self, NewLink};
 use crate::upstream::{Probe, Stats, Upstream, UpstreamError, PROBE_TIMEOUT};
 use crate::{upstream_failed, Active, CanvasLink, Health};
 
+pub use copper_cloud_core::audit::Actor;
+
 /// A cached reachability result older than this is refreshed by `GET /admin/api/canvas-link`.
 pub const HEALTH_TTL: Duration = Duration::from_secs(15);
 /// How long per-user canvas counts are reused for the people list.
 pub const COUNTS_TTL: Duration = Duration::from_secs(30);
-
-/// Who changed the link (audit + `updated_by`).
-#[derive(Clone, Debug)]
-pub enum Actor {
-    Admin { id: Uuid, email: String },
-    Cli,
-}
-
-impl Actor {
-    fn label(&self) -> &str {
-        match self {
-            Self::Admin { email, .. } => email,
-            Self::Cli => "cli",
-        }
-    }
-
-    fn admin_id(&self) -> Option<Uuid> {
-        match self {
-            Self::Admin { id, .. } => Some(*id),
-            Self::Cli => None,
-        }
-    }
-}
 
 /// Error of a link-backed admin call.
 #[derive(Debug)]

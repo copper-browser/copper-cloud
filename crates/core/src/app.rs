@@ -97,7 +97,10 @@ pub fn app_with(
         // Innermost first: rate limit → instance gate → tracing/metrics (outermost).
         .layer(from_fn_with_state(limiter, auth_rate_limit))
         .layer(from_fn_with_state(state.clone(), instance_gate))
-        .layer(from_fn_with_state(state.clone(), crate::observe::track))
+        .layer(from_fn_with_state(
+            state.cfg.trust_proxy,
+            crate::observe::track,
+        ))
         .with_state(state)
 }
 

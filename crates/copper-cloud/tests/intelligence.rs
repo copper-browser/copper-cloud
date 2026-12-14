@@ -292,7 +292,7 @@ async fn intelligence_works_with_access_keys_and_survives_wrong_master_key() {
     copper_cloud_core::intelligence::apply(
         &s.state.db,
         &s.state.crypto,
-        &copper_cloud_core::intelligence::Actor::Cli,
+        &copper_cloud_core::audit::Actor::Cli,
         &copper_cloud_core::intelligence::Update {
             router: copper_cloud_core::intelligence::Change::Set(
                 copper_cloud_core::intelligence::RouterInput {
@@ -543,7 +543,8 @@ async fn agent_max_turns_is_org_wide_and_independent_of_keys() {
 /// router block without a URL is refused instead of silently pointing at someone's gateway.
 #[tokio::test]
 async fn configured_router_url_is_preserved_and_never_defaulted() {
-    use copper_cloud_core::intelligence::{self as intel, Actor, Change, RouterInput, Update};
+    use copper_cloud_core::audit::Actor;
+    use copper_cloud_core::intelligence::{self as intel, Change, RouterInput, Update};
     let s = start().await;
     let ana = s.signup("ana@example.com", PASSWORD, &new_device()).await;
     let set_router = |key: Option<&str>, url: Option<&str>| Update {
@@ -612,4 +613,125 @@ async fn configured_router_url_is_preserved_and_never_defaulted() {
         .await
         .unwrap();
     assert_eq!(v["router"], json!({ "key": rotated, "url": configured }));
+}
+
+#[tokio::test]
+async fn staged_override_and_telemetry_over_http() {
+    const OV_KEY: &str = "ov-staged-key-0123456789-OVKY";
+    const TEL_KEY: &str = "tel-collector-key-0123456789-TELK";
+    const STAGED: &str = "https://staged.example.com/v1/systemone";
+    const COLLECTOR: &str = "https://collector.example.com/v1/telemetry";
+    let s = start().await;
+    s.create_admin().await;
+    let c = s.admin_login().await;
+    let ana = s.signup("ana@example.com", PASSWORD, &new_device()).await;
+    let bob = s.signup("bob@example.com", PASSWORD, &new_device()).await;
+    let put = |body: Value| {
+        s.admin(Method::PUT, "intelligence", Some(&c))
+            .json(&body)
+            .send()
+    };
+    let view = |sess: &Session, ua: Option<&str>| {
+        let mut rb = s.authed(Method::GET, "/v1/intelligence", sess);
+        if let Some(ua) = ua {
+            rb = rb.header("User-Agent", ua);
+        }
+        rb.send()
+    };
+    let staged = json!({ "key": OV_KEY, "endpoint": STAGED, "model": "staged-latest",
+                         "emails": ["Ana@Example.com"], "min_version": "1.2.0" });
+
+    // No primary to fall back to, or no selector (would silently match everyone): 400 and
+    // nothing stored.
+    for bad in [
+        json!({ "jev_override": staged }),
+        json!({ "jev": { "key": JEV_KEY }, "jev_override": { "key": OV_KEY } }),
+        json!({ "jev": { "key": JEV_KEY },
+                "jev_override": { "key": OV_KEY, "emails": [], "min_version": "" } }),
+    ] {
+        let r = put(bad.clone()).await.unwrap();
+        assert_eq!(r.status(), 400, "{bad}");
+        assert!(json_of(r).await["message"]
+            .as_str()
+            .unwrap()
+            .contains("jev_override"));
+    }
+    let v = json_of(
+        s.admin(Method::GET, "intelligence", Some(&c))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        (&v["jev"], &v["jev_override"]),
+        (&Value::Null, &Value::Null),
+        "{v}"
+    );
+
+    // Primary + scoped override + explicit telemetry collector; the admin sees last 4 only.
+    let r = put(json!({
+        "jev": { "key": JEV_KEY },
+        "jev_override": staged,
+        "telemetry": { "endpoint": COLLECTOR, "key": TEL_KEY },
+    }))
+    .await
+    .unwrap();
+    assert_eq!(r.status(), 200);
+    let text = r.text().await.unwrap();
+    assert!(!text.contains(OV_KEY) && !text.contains(TEL_KEY), "{text}");
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        v["jev_override"],
+        json!({ "key_last4": "OVKY", "endpoint": STAGED, "model": "staged-latest",
+                "emails": ["ana@example.com"], "min_version": "1.2.0" })
+    );
+    assert_eq!(
+        v["telemetry"],
+        json!({ "endpoint": COLLECTOR, "key_last4": "TELK" })
+    );
+
+    // Ana on a new enough Copper gets the override with the primary as fallback.
+    let v = json_of(view(&ana, Some("Copper/1.2.3 (Linux)")).await.unwrap()).await;
+    assert_eq!(v["jev"]["key"], OV_KEY);
+    assert_eq!(v["jev"]["endpoint"], STAGED);
+    assert_eq!(v["jev"]["fallback"]["key"], JEV_KEY);
+    assert_eq!(
+        v["telemetry"],
+        json!({ "endpoint": COLLECTOR, "key": TEL_KEY })
+    );
+    // Older Copper, no User-Agent, or another account: the primary, no fallback.
+    for (sess, ua) in [
+        (&ana, Some("Copper/1.1.9")),
+        (&ana, None),
+        (&bob, Some("Copper/9.0")),
+    ] {
+        let v = json_of(view(sess, ua).await.unwrap()).await;
+        assert_eq!(v["jev"]["key"], JEV_KEY, "{ua:?}");
+        assert!(v["jev"].get("fallback").is_none(), "{v}");
+        assert_eq!(v["telemetry"]["endpoint"], COLLECTOR);
+    }
+
+    // Edits keep the override scoped and backed by a primary.
+    let r = put(json!({ "jev_override": { "emails": [] } }))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "min_version alone still scopes it");
+    let v = json_of(view(&bob, Some("Copper/1.2.0")).await.unwrap()).await;
+    assert_eq!(v["jev"]["key"], OV_KEY);
+    for bad in [
+        json!({ "jev_override": { "min_version": "" } }),
+        json!({ "jev": null }),
+    ] {
+        assert_eq!(put(bad.clone()).await.unwrap().status(), 400, "{bad}");
+    }
+
+    // Clearing the override and the collector: everyone back on the primary, no telemetry.
+    let r = put(json!({ "jev_override": null, "telemetry": null }))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let v = json_of(view(&bob, Some("Copper/1.2.0")).await.unwrap()).await;
+    assert_eq!(v["jev"]["key"], JEV_KEY);
+    assert!(v.get("telemetry").is_none(), "{v}");
 }

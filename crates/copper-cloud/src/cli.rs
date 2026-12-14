@@ -191,12 +191,12 @@ pub struct IntelligenceSetArgs {
     /// Staged override Jev model name.
     #[arg(long, value_name = "MODEL")]
     pub jev_override_model: Option<String>,
-    /// Account email(s) eligible for the staged override (repeatable; pass "" to clear list
-    /// and match all accounts).
+    /// Account email(s) eligible for the staged override (repeatable; pass "" to clear the
+    /// list). The override needs emails or a min version (`0` = every Copper).
     #[arg(long = "jev-override-email", value_name = "EMAIL")]
     pub jev_override_emails: Option<Vec<String>>,
     /// Minimum Copper version (`User-Agent: Copper/<ver>`) required for the staged override
-    /// (pass "" to clear version gate).
+    /// (pass "" to clear the version gate; `0` matches every Copper that sends one).
     #[arg(long, value_name = "VERSION")]
     pub jev_override_min_version: Option<String>,
     /// File holding the LLM router (LiteLLM) key; "-" reads stdin.

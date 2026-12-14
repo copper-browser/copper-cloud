@@ -23,11 +23,11 @@ use serde_json::json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::audit::Actor;
 use crate::auth::{self, DeviceInput};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::JsonBody;
 use crate::ids;
-use crate::intelligence::Actor;
 use crate::pairing::{new_pairing_code, PAIRING_TTL_MINUTES};
 use crate::sso;
 use crate::state::SharedState;

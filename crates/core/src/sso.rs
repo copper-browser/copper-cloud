@@ -29,12 +29,12 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::audit::Actor;
 use crate::auth::{self, DeviceInput, UserView};
 use crate::config::Config;
 use crate::crypto::Crypto;
 use crate::error::{ApiError, ApiResult};
 use crate::extract::JsonBody;
-use crate::intelligence::Actor;
 use crate::pairing::{self, DeviceSignIn};
 use crate::state::{AppState, SharedState};
 
@@ -297,7 +297,7 @@ fn clean_token(raw: &str, what: &str, max: usize) -> ApiResult<String> {
 
 /// An issuer / endpoint URL: `https://` (plain `http://` only with the test hook).
 fn clean_issuer(raw: &str, allow_http: bool) -> ApiResult<String> {
-    let url = crate::intelligence::clean_url(raw, "issuer")?;
+    let url = crate::audit::clean_url(raw, "issuer")?;
     if !(url.starts_with("https://") || allow_http) {
         return Err(ApiError::bad_request("issuer must be an https:// URL"));
     }

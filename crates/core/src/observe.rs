@@ -25,7 +25,6 @@ use tracing::Instrument as _;
 use tracing_subscriber::EnvFilter;
 
 use crate::config::LogFormat;
-use crate::state::SharedState;
 
 /// Install the global tracing subscriber (idempotent). `RUST_LOG` overrides `level`.
 pub fn init_tracing(format: LogFormat, level: &str) {
@@ -115,7 +114,8 @@ pub fn install_metrics() -> anyhow::Result<PrometheusHandle> {
 pub async fn serve_metrics(
     bind: SocketAddr,
     handle: PrometheusHandle,
-    state: SharedState,
+    db: sqlx::PgPool,
+    started_at: Instant,
 ) -> anyhow::Result<()> {
     let upkeep = handle.clone();
     tokio::spawn(async move {
@@ -129,9 +129,9 @@ pub async fn serve_metrics(
         "/metrics",
         get(move || {
             let handle = handle.clone();
-            let state = state.clone();
+            let db = db.clone();
             async move {
-                record_pool_gauges(&state);
+                record_pool_gauges(&db, started_at);
                 handle.render()
             }
         }),
@@ -147,12 +147,12 @@ pub async fn serve_metrics(
         .context("metrics server")
 }
 
-fn record_pool_gauges(state: &SharedState) {
+fn record_pool_gauges(db: &sqlx::PgPool, started_at: Instant) {
     #[allow(clippy::cast_precision_loss)]
     {
-        metrics::gauge!("db_pool_size").set(f64::from(state.db.size()));
-        metrics::gauge!("db_pool_idle").set(state.db.num_idle() as f64);
-        metrics::gauge!("process_uptime_seconds").set(state.started_at.elapsed().as_secs_f64());
+        metrics::gauge!("db_pool_size").set(f64::from(db.size()));
+        metrics::gauge!("db_pool_idle").set(db.num_idle() as f64);
+        metrics::gauge!("process_uptime_seconds").set(started_at.elapsed().as_secs_f64());
     }
 }
 
@@ -206,8 +206,8 @@ fn status_label(status: StatusCode) -> Cow<'static, str> {
 }
 
 /// Middleware: request span + access log + `http_requests_total` /
-/// `http_request_duration_seconds`.
-pub async fn track(State(state): State<SharedState>, req: Request, next: Next) -> Response {
+/// `http_request_duration_seconds`. State: `cfg.trust_proxy` (see [`client_ip`]).
+pub async fn track(State(trust_proxy): State<bool>, req: Request, next: Next) -> Response {
     let start = Instant::now();
     let route: Cow<'static, str> = req
         .extensions()
@@ -215,7 +215,7 @@ pub async fn track(State(state): State<SharedState>, req: Request, next: Next) -
         .map_or(Cow::Borrowed("unmatched"), |m| {
             Cow::Owned(m.as_str().to_owned())
         });
-    let ip = client_ip(&req, state.cfg.trust_proxy);
+    let ip = client_ip(&req, trust_proxy);
     let span = tracing::info_span!(
         "request",
         method = %req.method(),
@@ -320,11 +320,6 @@ mod tests {
             .with_writer(captured.clone())
             .finish();
         let _default = tracing::subscriber::set_default(subscriber);
-        let url = "postgres://localhost/unused";
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .connect_lazy(url)
-            .unwrap();
-        let state = crate::state::AppState::new(pool, crate::config::Config::for_tests(url));
         let app = Router::new()
             .route(
                 "/bad",
@@ -335,8 +330,7 @@ mod tests {
                 }),
             )
             .route("/gone", get(|| async { crate::error::ApiError::NotFound }))
-            .layer(axum::middleware::from_fn_with_state(state.clone(), track))
-            .with_state(state);
+            .layer(axum::middleware::from_fn_with_state(false, track));
         for path in ["/bad", "/gone"] {
             let req = Request::get(path).body(Body::empty()).unwrap();
             app.clone().oneshot(req).await.unwrap();

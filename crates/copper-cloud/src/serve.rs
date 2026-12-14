@@ -37,9 +37,9 @@ pub async fn run(cfg: Config, migrate: bool) -> anyhow::Result<()> {
     let cfg = state.cfg.clone();
 
     if let (Some(bind), Some(handle)) = (cfg.metrics_bind, metrics) {
-        let st = state.clone();
+        let (db, started_at) = (state.db.clone(), state.started_at);
         tokio::spawn(async move {
-            if let Err(err) = observe::serve_metrics(bind, handle, st).await {
+            if let Err(err) = observe::serve_metrics(bind, handle, db, started_at).await {
                 tracing::error!(error = format!("{err:#}"), "metrics listener failed");
             }
         });

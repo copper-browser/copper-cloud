@@ -174,6 +174,40 @@ async fn admin_login_is_rate_limited_separately() {
 }
 
 #[tokio::test]
+async fn admin_login_unknown_email_does_the_same_work() {
+    let s = start_with(|c| c.limits.auth_per_minute = 50).await;
+    s.create_admin().await;
+    let attempt = |email: &'static str| {
+        let rb = s
+            .admin(Method::POST, "login", None)
+            .json(&json!({ "email": email, "password": "wrong password!!" }));
+        async move {
+            let t = std::time::Instant::now();
+            let r = rb.send().await.unwrap();
+            let status = r.status().as_u16();
+            (status, r.text().await.unwrap(), t.elapsed())
+        }
+    };
+    attempt("nobody@example.com").await; // builds the dummy hash once
+    let (mut wrong, mut unknown) = (Vec::new(), Vec::new());
+    for _ in 0..3 {
+        wrong.push(attempt(ADMIN_EMAIL).await);
+        unknown.push(attempt("nobody@example.com").await);
+    }
+    // Same response …
+    assert_eq!((wrong[0].0, &wrong[0].1), (401, &unknown[0].1));
+    // … and the same Argon2id verify: an unknown email that skipped it would answer in
+    // well under half the time of a real verify.
+    let fastest = |v: &[(u16, String, std::time::Duration)]| v.iter().map(|a| a.2).min().unwrap();
+    assert!(
+        fastest(&unknown) * 2 >= fastest(&wrong),
+        "unknown {:?} vs wrong {:?}",
+        fastest(&unknown),
+        fastest(&wrong)
+    );
+}
+
+#[tokio::test]
 async fn access_keys_crud_and_settings() {
     let s = start().await;
     s.create_admin().await;
