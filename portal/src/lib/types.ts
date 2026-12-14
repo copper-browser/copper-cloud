@@ -96,9 +96,24 @@ export interface JevKeyView {
   model: string;
 }
 
+/** Staged Jev override: served instead of `jev` to matching accounts / Copper versions, with
+ * the primary `jev` as their automatic fallback. Always has `emails` or `min_version`. */
+export interface JevOverrideView extends JevKeyView {
+  /** Lowercase account emails; empty = every account (then `min_version` is set). */
+  emails: string[];
+  /** Minimum `User-Agent: Copper/<ver>`; Coppers that send none get the primary. */
+  min_version: string | null;
+}
+
 export interface RouterKeyView {
   key_last4: string;
   url: string;
+}
+
+/** Explicit Agent Telemetry collector handed to Coppers; the key is optional. */
+export interface TelemetryView {
+  endpoint: string;
+  key_last4: string | null;
 }
 
 /** Org-wide agent round budget: tool-call rounds per question, 1–500. Not a key. */
@@ -110,7 +125,9 @@ export interface IntelligenceSettings {
   /** Signed-in Coppers receive the keys (GET /v1/intelligence) while true. */
   enabled: boolean;
   jev: JevKeyView | null;
+  jev_override: JevOverrideView | null;
   router: RouterKeyView | null;
+  telemetry: TelemetryView | null;
   /** `null` = each person's own Copper setting. Served regardless of `enabled`. */
   agent: AgentSettings | null;
   updated_at: string | null;
@@ -127,7 +144,17 @@ export interface IntelligenceSettings {
 /** `PUT intelligence`: omit a block to keep it, `null` clears it; omit `key` to keep the stored one. */
 export interface IntelligenceUpdate {
   jev?: { key?: string; endpoint?: string; model?: string } | null;
+  /** Needs a stored primary `jev`; `emails: []` / `min_version: ""` clear one gate, not both. */
+  jev_override?: {
+    key?: string;
+    endpoint?: string;
+    model?: string;
+    emails?: string[];
+    min_version?: string;
+  } | null;
   router?: { key?: string; url?: string } | null;
+  /** `key: ""` removes the collector key and keeps the endpoint. */
+  telemetry?: { endpoint?: string; key?: string } | null;
   agent?: AgentSettings | null;
   enabled?: boolean;
 }

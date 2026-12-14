@@ -123,8 +123,12 @@ export function describeAudit(entry: AuditEntry, self: boolean): AuditLine {
       const parts: string[] = [];
       if (d.jev === null) parts.push("removed the Jev key");
       else if (d.jev) parts.push("updated the Jev settings");
+      if (d.jev_override === null) parts.push("removed the staged Jev override");
+      else if (d.jev_override) parts.push("updated the staged Jev override");
       if (d.router === null) parts.push("removed the router key");
       else if (d.router) parts.push("updated the router settings");
+      if (d.telemetry === null) parts.push("removed the telemetry collector");
+      else if (d.telemetry) parts.push("updated the telemetry collector");
       if (d.agent === null) parts.push("removed the agent round limit");
       else if (d.agent && typeof d.agent === "object") {
         const n = (d.agent as { max_turns?: unknown }).max_turns;
@@ -152,6 +156,7 @@ export function describeAudit(entry: AuditEntry, self: boolean): AuditLine {
       return {
         icon: "ai",
         verb: "fetched the AI keys",
+        suffix: d.jev_override === true ? "(staged Jev)" : undefined,
         actor: str(d.email) ?? "A person",
       };
     case "pairing_code.revoke":

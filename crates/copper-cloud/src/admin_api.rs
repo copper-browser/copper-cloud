@@ -17,9 +17,10 @@ use axum::middleware::{from_fn, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Extension, Json, Router};
-use copper_cloud_canvas_link::admin::{self as link_admin, Actor, LinkError};
+use copper_cloud_canvas_link::admin::{self as link_admin, LinkError};
 use copper_cloud_canvas_link::{provision, CanvasLink};
 use copper_cloud_core::access::{self, AccessMode, NewAccessKey};
+use copper_cloud_core::audit::Actor;
 use copper_cloud_core::config::TlsMode;
 use copper_cloud_core::error::{is_unique_violation, ApiError, ApiResult};
 use copper_cloud_core::extract::{JsonBody, QueryParams};
@@ -631,13 +632,6 @@ async fn patch_settings(
 // ---------------------------------------------------------------------------------------------
 // Intelligence keys (cloud-wide Jev + router keys; the admin only ever sees the last 4 chars)
 
-fn intelligence_actor(s: &AdminSession) -> intelligence::Actor {
-    intelligence::Actor::Admin {
-        id: s.admin_id,
-        email: s.email.clone(),
-    }
-}
-
 async fn get_intelligence(
     State(state): State<SharedState>,
     _s: AdminSession,
@@ -679,7 +673,7 @@ async fn put_intelligence(
     let settings = if update.is_noop() {
         intelligence::load(&state.db, &state.crypto).await?
     } else {
-        intelligence::apply(&state.db, &state.crypto, &intelligence_actor(&s), &update).await?
+        intelligence::apply(&state.db, &state.crypto, &actor(&s), &update).await?
     };
     Ok(Json(settings.masked_view()))
 }
@@ -688,7 +682,7 @@ async fn delete_intelligence(
     State(state): State<SharedState>,
     s: AdminSession,
 ) -> ApiResult<Json<Value>> {
-    intelligence::clear(&state.db, &intelligence_actor(&s)).await?;
+    intelligence::clear(&state.db, &actor(&s)).await?;
     let settings = intelligence::load(&state.db, &state.crypto).await?;
     Ok(Json(settings.masked_view()))
 }
@@ -987,11 +981,7 @@ async fn update_user(
     if let Some(d) = req.disabled {
         detail.insert("disabled".into(), Value::Bool(d));
         if d {
-            let revoked = sqlx::query("DELETE FROM sessions WHERE user_id = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
+            let revoked = auth::revoke_sessions(&mut *tx, id).await?;
             detail.insert("revoked_sessions".into(), Value::from(revoked));
         }
     }
@@ -1090,11 +1080,7 @@ async fn reset_user_password(
         .bind(&hash)
         .execute(&mut *tx)
         .await?;
-    let revoked = sqlx::query("DELETE FROM sessions WHERE user_id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+    let revoked = auth::revoke_sessions(&mut *tx, id).await?;
     audit(
         &mut *tx,
         s.admin_id,
@@ -1165,29 +1151,7 @@ async fn delete_device(
 ) -> ApiResult<Json<Value>> {
     let id = parse_id(&raw)?;
     let mut tx = state.db.begin().await?;
-    // Sessions of the device go with it (FK cascade).
-    let users: Vec<Uuid> = sqlx::query_scalar(
-        "DELETE FROM devices WHERE id = $1 AND ($2::uuid IS NULL OR user_id = $2)
-         RETURNING user_id",
-    )
-    .bind(id)
-    .bind(q.user_id)
-    .fetch_all(&mut *tx)
-    .await?;
-    if users.is_empty() {
-        return Err(ApiError::NotFound);
-    }
-    for table in ["sync_docs", "sync_doc_revisions"] {
-        sqlx::query(&format!(
-            "DELETE FROM {table} WHERE domain = $1 AND user_id = ANY($2)"
-        ))
-        .bind(copper_cloud_core::sync::tabs_domain(id))
-        .bind(&users)
-        .execute(&mut *tx)
-        .await?;
-    }
-    // Its device-agent link and agent tokens are turned off with it.
-    let agent = copper_cloud_core::device_agent::revoke_device(&mut tx, &users, id).await?;
+    let auth::RemovedDevice { users, agent } = auth::remove_device(&mut tx, q.user_id, id).await?;
     let mut detail = if let [user] = users.as_slice() {
         json!({ "user_id": user })
     } else {
@@ -1266,7 +1230,8 @@ async fn delete_canvas(
 // ---------------------------------------------------------------------------------------------
 // Canvas Cloud link
 
-fn link_actor(s: &AdminSession) -> Actor {
+/// The audit actor of every admin API write.
+pub(crate) fn actor(s: &AdminSession) -> Actor {
     Actor::Admin {
         id: s.admin_id,
         email: s.email.clone(),
@@ -1295,7 +1260,7 @@ async fn put_canvas_link(
     let app_key = zeroize::Zeroizing::new(req.app_key);
     link_admin::set(
         &link,
-        &link_actor(&s),
+        &actor(&s),
         &req.url,
         &app_key,
         req.tls_fingerprint.as_deref(),
@@ -1326,7 +1291,7 @@ async fn delete_canvas_link(
     Extension(link): Extension<CanvasLink>,
     s: AdminSession,
 ) -> ApiResult<Json<Value>> {
-    link_admin::remove(&link, &link_actor(&s)).await?;
+    link_admin::remove(&link, &actor(&s)).await?;
     Ok(ok())
 }
 
@@ -1334,7 +1299,7 @@ async fn test_canvas_link(
     Extension(link): Extension<CanvasLink>,
     s: AdminSession,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(link_admin::test(&link, &link_actor(&s)).await?))
+    Ok(Json(link_admin::test(&link, &actor(&s)).await?))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1447,7 +1412,7 @@ async fn patch_sso(
     JsonBody(req): JsonBody<SsoPatch, BODY_LIMIT>,
 ) -> ApiResult<Json<Value>> {
     if let Some(on) = req.password_signin {
-        sso::set_password_signin(&state.db, &intelligence_actor(&s), on).await?;
+        sso::set_password_signin(&state.db, &actor(&s), on).await?;
     }
     Ok(Json(sso_view(&state).await?))
 }
@@ -1458,15 +1423,7 @@ async fn put_provider(
     Path(id): Path<String>,
     JsonBody(req): JsonBody<sso::ProviderInput, BODY_LIMIT>,
 ) -> ApiResult<Json<Value>> {
-    sso::put_provider(
-        &state.db,
-        &state.cfg,
-        &state.crypto,
-        &intelligence_actor(&s),
-        &id,
-        req,
-    )
-    .await?;
+    sso::put_provider(&state.db, &state.cfg, &state.crypto, &actor(&s), &id, req).await?;
     state.sso.clear();
     Ok(Json(sso_view(&state).await?))
 }
@@ -1476,7 +1433,7 @@ async fn delete_provider(
     s: AdminSession,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    if !sso::delete_provider(&state.db, &intelligence_actor(&s), &id).await? {
+    if !sso::delete_provider(&state.db, &actor(&s), &id).await? {
         return Err(ApiError::NotFound);
     }
     state.sso.clear();
@@ -1526,7 +1483,7 @@ async fn create_integration(
 ) -> ApiResult<Response> {
     let (integration, key) = agents::create_integration(
         &state.db,
-        &intelligence_actor(&s),
+        &actor(&s),
         &req.name,
         &req.domains,
         req.create_users,
@@ -1544,8 +1501,7 @@ async fn rotate_integration(
     s: AdminSession,
     Path(raw): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let key =
-        agents::rotate_integration(&state.db, &intelligence_actor(&s), parse_id(&raw)?).await?;
+    let key = agents::rotate_integration(&state.db, &actor(&s), parse_id(&raw)?).await?;
     Ok(Json(json!({ "key": key })))
 }
 
@@ -1555,7 +1511,7 @@ async fn revoke_integration(
     Path(raw): Path<String>,
 ) -> ApiResult<Json<agents::IntegrationView>> {
     Ok(Json(
-        agents::revoke_integration(&state.db, &intelligence_actor(&s), parse_id(&raw)?).await?,
+        agents::revoke_integration(&state.db, &actor(&s), parse_id(&raw)?).await?,
     ))
 }
 

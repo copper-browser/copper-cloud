@@ -301,7 +301,7 @@ async fn provider_list_is_public_and_follows_admin_config() {
     // Disabled providers disappear.
     copper_cloud_core::sso::set_providers_enabled(
         &s.state.db,
-        &copper_cloud_core::intelligence::Actor::Cli,
+        &copper_cloud_core::audit::Actor::Cli,
         Some("google"),
         false,
     )

@@ -218,6 +218,36 @@ async fn access_mode_is_cached_for_the_ttl() {
     assert_eq!(status_of(&s, "/v1/info", s.key()).await, 401);
 }
 
+#[tokio::test]
+async fn invalid_access_mode_fails_closed() {
+    let s = start().await;
+    // A corrupt or hand-edited row must not re-open the instance to the shared key.
+    for bad in [json!("closed"), json!(true), json!({ "mode": "directory" })] {
+        sqlx::query(
+            "INSERT INTO server_settings (key, value) VALUES ('access_mode', $1)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        )
+        .bind(&bad)
+        .execute(&s.state.db)
+        .await
+        .unwrap();
+        s.state.access_mode.clear();
+        assert!(
+            copper_cloud_core::access::load_access_mode(&s.state.db)
+                .await
+                .is_err(),
+            "{bad}"
+        );
+        assert_eq!(status_of(&s, "/v1/info", s.key()).await, 500, "{bad}");
+    }
+    // Fixing the row reopens the gate as configured.
+    copper_cloud_core::access::set_access_mode(&s.state.db, AccessMode::Open)
+        .await
+        .unwrap();
+    s.state.access_mode.clear();
+    assert_eq!(status_of(&s, "/v1/info", s.key()).await, 200);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Pairing
 

@@ -632,18 +632,15 @@ async fn logout(
             .all
     };
     let revoked = if all {
-        sqlx::query("DELETE FROM sessions WHERE user_id = $1")
-            .bind(user.user_id)
-            .execute(&state.db)
-            .await?
+        revoke_sessions(&state.db, user.user_id).await?
     } else {
         sqlx::query("DELETE FROM sessions WHERE id = $1 AND user_id = $2")
             .bind(user.session_id)
             .bind(user.user_id)
             .execute(&state.db)
             .await?
-    }
-    .rows_affected();
+            .rows_affected()
+    };
     Ok(Json(json!({ "ok": true, "revoked": revoked })))
 }
 
@@ -760,38 +757,65 @@ async fn delete_device(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let mut tx = state.db.begin().await?;
-    let deleted = sqlx::query("DELETE FROM devices WHERE user_id = $1 AND id = $2")
-        .bind(user.user_id)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-    if deleted == 0 {
-        return Err(ApiError::NotFound);
-    }
-    let domain = crate::sync::tabs_domain(id);
-    for table in ["sync_docs", "sync_doc_revisions"] {
-        sqlx::query(&format!(
-            "DELETE FROM {table} WHERE user_id = $1 AND domain = $2"
-        ))
-        .bind(user.user_id)
-        .bind(&domain)
-        .execute(&mut *tx)
-        .await?;
-    }
-    let agent = crate::device_agent::revoke_device(&mut tx, &[user.user_id], id).await?;
+    let removed = remove_device(&mut tx, Some(user.user_id), id).await?;
     tx.commit().await?;
-    agent.apply(&state.device_agent);
-    if !agent.is_empty() {
+    removed.agent.apply(&state.device_agent);
+    if !removed.agent.is_empty() {
         tracing::info!(
             user_id = %user.user_id,
             device_id = %id,
-            links = agent.links.len(),
-            agent_tokens = agent.tokens.len(),
+            links = removed.agent.links.len(),
+            agent_tokens = removed.agent.tokens.len(),
             "deleted device's agent link and tokens revoked"
         );
     }
     Ok(Json(json!({ "ok": true })))
+}
+
+/// What [`remove_device`] deleted. Call `agent.apply(&state.device_agent)` after commit.
+#[derive(Debug)]
+pub struct RemovedDevice {
+    /// Owners of the deleted `devices` rows (device ids are client-chosen, so one id can
+    /// belong to several users when `user_id` was not given).
+    pub users: Vec<Uuid>,
+    pub agent: crate::device_agent::RevokedDevice,
+}
+
+/// The device-delete cascade, inside the caller's transaction: deletes the `devices` row(s)
+/// with id `device_id` (of `user_id` only, if given) and with them their sessions (FK
+/// cascade), their `tabs:<id>` doc + revisions and their agent link + tokens.
+/// [`ApiError::NotFound`] when no device matched.
+pub async fn remove_device(
+    conn: &mut sqlx::PgConnection,
+    user_id: Option<Uuid>,
+    device_id: Uuid,
+) -> ApiResult<RemovedDevice> {
+    let users: Vec<Uuid> = sqlx::query_scalar(
+        "DELETE FROM devices WHERE id = $1 AND ($2::uuid IS NULL OR user_id = $2)
+         RETURNING user_id",
+    )
+    .bind(device_id)
+    .bind(user_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    if users.is_empty() {
+        return Err(ApiError::NotFound);
+    }
+    crate::sync::delete_tabs_doc(conn, &users, device_id).await?;
+    let agent = crate::device_agent::revoke_device(conn, &users, device_id).await?;
+    Ok(RemovedDevice { users, agent })
+}
+
+/// Sign a user out everywhere (disable, password reset); returns the sessions revoked.
+pub async fn revoke_sessions<'e, E>(db: E, user_id: Uuid) -> ApiResult<u64>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    Ok(sqlx::query("DELETE FROM sessions WHERE user_id = $1")
+        .bind(user_id)
+        .execute(db)
+        .await?
+        .rows_affected())
 }
 
 #[cfg(test)]

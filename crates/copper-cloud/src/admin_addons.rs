@@ -20,14 +20,14 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use copper_cloud_core::addons::{self, store, Actor, AddonError, Slot};
+use copper_cloud_core::addons::{self, store, AddonError, Slot};
 use copper_cloud_core::error::{ApiError, ApiResult};
 use copper_cloud_core::extract::{check_content_length, read_body, JsonBody, QueryParams};
 use copper_cloud_core::state::SharedState;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::admin_api::AdminSession;
+use crate::admin_api::{actor, AdminSession};
 
 /// JSON bodies (PATCH): the admin API's 16 KiB cap (settings are at most 16 KiB).
 const BODY_LIMIT: usize = 16 * 1024;
@@ -48,13 +48,6 @@ pub fn router() -> Router<SharedState> {
             "/addons/{id}/versions/{version}/bundle",
             get(version_bundle),
         )
-}
-
-fn actor(s: &AdminSession) -> Actor {
-    Actor::Admin {
-        id: s.admin_id,
-        email: s.email.clone(),
-    }
 }
 
 /// Addon id path segment; anything else is a 404.

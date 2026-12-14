@@ -40,8 +40,10 @@ unknown routes included — and never reads request bodies. Two kinds of credent
 Terraform) start in `directory`, so a leaked link code of one person can be revoked without
 re-keying everyone; instances that predate access keys stay `open`. The mode is cached in
 memory for 5 seconds (one query per 5 s) — a mode switch takes effect within that window
-(immediately on the server that handled the admin's change). If the database cannot be read
-and nothing is cached the gate fails closed (500).
+(immediately on the server that handled the admin's change). If the database cannot be read,
+or the stored value is neither `"open"` nor `"directory"` (a corrupted or hand-edited row), and
+nothing is cached the gate fails closed (500) instead of falling back to `open`; fix it with
+`copper-cloud admin set-access-mode` or the portal.
 
 Which credential a request used is attached as a `GateIdentity` request extension; signup uses
 it (access key → permitted, email binding enforced, one use consumed atomically in the signup
@@ -179,8 +181,9 @@ it with one app key ([canvas-link.md › Security model](canvas-link.md#security
 
 ### Cloud-wide intelligence keys
 
-An admin can store one Jev (TypeSafe) key and one LLM router (LiteLLM) key per instance; every
-signed-in user receives them in clear from `GET /v1/intelligence`. This is deliberate: the keys
+An admin can store one Jev (TypeSafe) key, one staged Jev override, one LLM router (LiteLLM)
+key and one Agent Telemetry collector per instance; every signed-in user receives the blocks
+that apply to them in clear from `GET /v1/intelligence`. This is deliberate: the keys
 are shared credentials of the instance, so **anyone who can sign in can use (and copy) them**.
 Scope them accordingly — prefer a dedicated LiteLLM virtual key with its own budget per
 instance over a personal key, and rotate by setting a new key (Coppers pick it up on their
@@ -188,8 +191,15 @@ next fetch; `updated_at` changes).
 
 - Storage: `intelligence_settings` (singleton row). A random 32-byte data key is wrapped by the
   KEK (`data_key_wrapped`); each API key is AES-256-GCM sealed under it with AAD
-  `intelligence:jev` / `intelligence:router`. Endpoint, model and URL are plaintext, as is the
-  org agent round budget (`agent_max_turns`, not a secret).
+  `intelligence:jev` / `intelligence:jev_override` / `intelligence:router` /
+  `intelligence:telemetry`. Endpoints, models, URLs and the override's emails / minimum
+  version are plaintext, as is the org agent round budget (`agent_max_turns`, not a secret).
+- Staged override: served only to its email list and/or Coppers at or above its minimum
+  version (a missing or unparsable `User-Agent` gets the primary), always with the primary
+  attached as `fallback`. The server refuses an override with neither emails nor a minimum
+  version (it would silently become a full cut-over) and one without a primary Jev (there
+  would be nothing to fall back to). The `User-Agent` version is client-supplied: it decides
+  who gets the staged key, so the email list, not the version, is the access boundary.
 - Reads require the gate credential **and** a valid user session (disabled users have none).
   The response is `Cache-Control: no-store`. The admin toggle `enabled = false` withholds the
   keys without deleting them.
@@ -209,7 +219,7 @@ KEK ──AES-256-GCM(aad "copper-cloud/v1/wrapped-key")──▶ users.data_key
                                                         intelligence_settings.data_key_wrapped,
                                                         canvas_link.data_key_wrapped
 data_key ──AES-256-GCM(nonce 12 B random, aad "<user_id>:<domain>")──▶ sync_docs.payload, history.payload
-intelligence data_key ──AES-256-GCM(aad "intelligence:jev" | "intelligence:router")──▶ jev_key_sealed, router_key_sealed
+intelligence data_key ──AES-256-GCM(aad "intelligence:jev" | ":jev_override" | ":router" | ":telemetry")──▶ jev_key_sealed, jev_override_key_sealed, router_key_sealed, telemetry_key_sealed
 canvas_link data_key ──AES-256-GCM(aad "canvas_link:app_key")──▶ canvas_link.app_key_sealed
 legacy (≤ 0.8) canvas doc_key ──AES-256-GCM(aad canvas id)──▶ canvas_updates."update", canvas_snapshots.state (incl. chat)
 legacy (≤ 0.8) canvas doc_key ──AES-256-GCM(aad "copper-cloud/v1/mention:" ‖ mention id)──▶ canvas_mentions.excerpt_sealed

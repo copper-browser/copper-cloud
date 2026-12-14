@@ -5,6 +5,7 @@ use std::io::{BufRead as _, IsTerminal as _, Write as _};
 
 use anyhow::{bail, Context as _};
 use copper_cloud_core::access::{self, AccessMode, NewAccessKey};
+use copper_cloud_core::audit::Actor;
 use copper_cloud_core::auth;
 use copper_cloud_core::config::Config;
 use copper_cloud_core::crypto::Crypto;
@@ -104,11 +105,7 @@ async fn dispatch(cfg: &Config, pool: &sqlx::PgPool, cmd: AdminCommand) -> anyho
                 .bind(&hash)
                 .execute(&mut *tx)
                 .await?;
-            let revoked = sqlx::query("DELETE FROM sessions WHERE user_id = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
+            let revoked = auth::revoke_sessions(&mut *tx, id).await.map_err(api)?;
             tx.commit().await?;
             println!("password reset for {email}; revoked {revoked} session(s)");
         }
@@ -133,11 +130,7 @@ async fn dispatch(cfg: &Config, pool: &sqlx::PgPool, cmd: AdminCommand) -> anyho
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-            let revoked = sqlx::query("DELETE FROM sessions WHERE user_id = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
+            let revoked = auth::revoke_sessions(&mut *tx, id).await.map_err(api)?;
             tx.commit().await?;
             println!("disabled {email}; revoked {revoked} session(s)");
         }
@@ -613,7 +606,7 @@ pub async fn intelligence(cfg: Config, cmd: IntelligenceCommand) -> anyhow::Resu
 
     let pool = db::connect(&cfg).await?;
     let crypto = Crypto::from_master_key(&cfg.master_key);
-    let actor = intelligence::Actor::Cli;
+    let actor = Actor::Cli;
     let result = async {
         let settings = match (&cmd, update) {
             (_, Some(u)) => intelligence::apply(&pool, &crypto, &actor, &u)
@@ -732,7 +725,7 @@ async fn print_sso(cfg: &Config, pool: &sqlx::PgPool) -> anyhow::Result<()> {
 }
 
 async fn sso_command(cfg: &Config, pool: &sqlx::PgPool, cmd: SsoCommand) -> anyhow::Result<()> {
-    let actor = intelligence::Actor::Cli;
+    let actor = Actor::Cli;
     let crypto = Crypto::from_master_key(&cfg.master_key);
     match cmd {
         SsoCommand::Show => {}
@@ -815,7 +808,7 @@ async fn sso_command(cfg: &Config, pool: &sqlx::PgPool, cmd: SsoCommand) -> anyh
 }
 
 async fn integration_command(pool: &sqlx::PgPool, cmd: IntegrationCommand) -> anyhow::Result<()> {
-    let actor = intelligence::Actor::Cli;
+    let actor = Actor::Cli;
     match cmd {
         IntegrationCommand::Create {
             name,

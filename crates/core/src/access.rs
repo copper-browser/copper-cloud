@@ -174,20 +174,22 @@ pub async fn access_mode(state: &AppState) -> ApiResult<AccessMode> {
     }
 }
 
-/// `access_mode` straight from the database (no row → `open`).
+/// `access_mode` straight from the database (no row → `open`). A row that is not `"open"` or
+/// `"directory"` is an error, like an unreadable database: the gate fails closed instead of
+/// re-opening a directory-mode instance (fix it with `copper-cloud admin set-access-mode …`).
 pub async fn load_access_mode(db: &sqlx::PgPool) -> ApiResult<AccessMode> {
     let value: Option<serde_json::Value> =
         sqlx::query_scalar("SELECT value FROM server_settings WHERE key = $1")
             .bind(ACCESS_MODE_SETTING)
             .fetch_optional(db)
             .await?;
-    Ok(match value {
-        None => AccessMode::Open,
-        Some(v) => v.as_str().and_then(AccessMode::parse).unwrap_or_else(|| {
-            tracing::warn!(value = %v, "invalid server_settings.access_mode; treating as open");
-            AccessMode::Open
-        }),
-    })
+    match value {
+        None => Ok(AccessMode::Open),
+        Some(v) => v
+            .as_str()
+            .and_then(AccessMode::parse)
+            .ok_or_else(|| ApiError::internal(format!("invalid server_settings.access_mode {v}"))),
+    }
 }
 
 /// Persist the access mode (the gate follows within [`ACCESS_MODE_TTL`] in other processes;

@@ -366,7 +366,12 @@ Settings object (`GET`, `PUT` and `DELETE` responses):
 {
   "enabled": true,
   "jev": { "key_last4": "x7Qa", "endpoint": "https://api.typesafe.ai/v1/systemone", "model": "jev-latest" },
+  "jev_override": {
+    "key_last4": "OvKy", "endpoint": "https://staged.example.com/v1/systemone", "model": "jev-latest",
+    "emails": ["ana@example.com"], "min_version": "1.0.20261209.138"
+  },
   "router": { "key_last4": "9fZk", "url": "https://llm.example.com" },
+  "telemetry": { "endpoint": "https://collector.example.com/v1/telemetry", "key_last4": "TeLk" },
   "agent": { "max_turns": 100 },
   "updated_at": "2026-10-05T20:45:00Z",
   "updated_by": "admin@cloud.example.com",
@@ -378,8 +383,14 @@ Settings object (`GET`, `PUT` and `DELETE` responses):
 }
 ```
 
-* `jev` / `router`: `null` when not set. `key_last4` is `""` for keys shorter than 12
-  characters (nothing is revealed).
+* `jev` / `jev_override` / `router` / `telemetry`: `null` when not set. `key_last4` is `""`
+  for keys shorter than 12 characters (nothing is revealed); `telemetry.key_last4` is `null`
+  when the collector has no key.
+* `jev_override` (0.14.0+): the staged Jev, served instead of `jev` to the listed `emails`
+  (lowercase; empty = every account) whose Copper is at least `min_version` (`null` = any
+  version), with `jev` attached as their fallback. It always has emails or a `min_version`.
+* `telemetry` (0.14.0+): the Agent Telemetry collector handed to Coppers. Coppers send no
+  remote telemetry while it is `null`.
 * `enabled`: sharing toggle. `false` keeps the keys but `GET /v1/intelligence` answers with
   nulls. Defaults to `true`.
 * `agent`: `{"max_turns": N}` with N in 1–500, or `null` when the org sets no budget (each
@@ -399,14 +410,16 @@ The settings object.
 // request — every field optional
 {
   "jev": { "key": "…", "endpoint": "https://…", "model": "jev-latest" },
+  "jev_override": { "key": "…", "endpoint": "https://…", "model": "…", "emails": ["…"], "min_version": "1.0.20261209.138" },
   "router": { "key": "…", "url": "https://…" },
+  "telemetry": { "endpoint": "https://…", "key": "…" },
   "agent": { "max_turns": 100 },
   "enabled": true
 }
 // 200 → settings object
 ```
 
-* A missing block is left unchanged; `"jev": null` / `"router": null` removes that block.
+* A missing block is left unchanged; `null` (e.g. `"jev": null`) removes that block.
 * Inside a block every field is optional: a missing (or empty) `endpoint` / `model` / `url`
   keeps the stored value, or takes the default for a new block; a missing `key` keeps the
   stored key (required when the block is new). The router has **no default URL**: a new
@@ -416,6 +429,14 @@ The settings object.
 * Keys: 8–4096 printable ASCII characters, no spaces (surrounding whitespace is trimmed).
   URLs: `http://` or `https://` with a host, ≤ 2048 characters; a trailing `/` is dropped.
   Model: 1–200 characters. Unknown fields → `400`.
+* `jev_override` follows the `jev` rules, plus `emails` (≤ 500, trimmed, lowercased, `[]`
+  clears the list) and `min_version` (dot-separated numbers, `""` clears it); a missing field
+  keeps the stored value. The result must have emails or a `min_version` (`"0"` stages it for
+  every Copper): an override with neither is `400`, so a staged endpoint never silently
+  replaces Jev for everyone. It also needs a stored primary `jev` to fall back to: storing an
+  override without one, or removing `jev` while an override is stored, is `400`.
+* `telemetry`: a new block needs `endpoint`; `key` is optional (`""` removes the stored key,
+  missing keeps it).
 * `agent` follows the same rules: missing = unchanged, `null` = clear (Coppers fall back to
   their own setting), `{"max_turns": N}` = set. N must be an integer from 1 to 500; anything
   else (0, 501, `1.5`, `"100"`, a missing `max_turns`, extra fields) → `400` and nothing is
@@ -423,7 +444,7 @@ The settings object.
 
 ### `DELETE /admin/api/intelligence`
 
-Removes both keys and resets `enabled` to `true`. The agent budget is not a key and stays
+Removes every key block (`jev`, `jev_override`, `router`, `telemetry`) and resets `enabled` to `true`. The agent budget is not a key and stays
 (clear it with `PUT {"agent": null}`). `200` → the settings object.
 
 ---
@@ -897,9 +918,9 @@ object or `null`. Actions:
 | `device.delete` | device id | `{user_id}` (or `{user_ids:[…]}` when deleted without `?user_id=`) |
 | `canvas.delete` | canvas id | `{name}` |
 | `pairing_code.revoke` | code id | `{user_id}` |
-| `intelligence.update` | `"intelligence"` | changed blocks as `{key_changed, key_last4, endpoint, model}` / `{key_changed, key_last4, url}` / `{max_turns}` for `agent` (or `null` when removed), `enabled`, and `via` (`"admin_api"` / `"cli"`) |
+| `intelligence.update` | `"intelligence"` | changed blocks as `{key_changed, key_last4, endpoint, model}` (`jev`; `jev_override` adds `emails`, `min_version`) / `{key_changed, key_last4, url}` (`router`) / `{endpoint, key_changed, key_last4}` (`telemetry`) / `{max_turns}` (`agent`), or `null` when removed, `enabled`, and `via` (`"admin_api"` / `"cli"`) |
 | `intelligence.clear` | `"intelligence"` | `{via}` |
-| `intelligence.read` | user id | `{email, device_id, jev, router}` (booleans: which blocks were served) |
+| `intelligence.read` | user id | `{email, device_id, jev, jev_override, router, client_version}` (booleans: which blocks were served; `client_version` from `User-Agent`, or `null`) |
 | `sso.provider.put` | provider id | `{kind, name, client_id, issuer, domains, auto_create, enabled, secret_changed, via}` |
 | `sso.provider.delete` / `.enable` / `.disable` | provider id (`"*"` = all) | `{via}` (+ `providers` count) |
 | `sso.password_signin` | `"settings"` | `{password_signin, via}` |

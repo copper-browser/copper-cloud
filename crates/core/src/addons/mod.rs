@@ -18,7 +18,6 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
-use uuid::Uuid;
 
 use crate::error::{ApiError, ErrorLog};
 use crate::events::{Event, Events};
@@ -30,6 +29,7 @@ pub mod store;
 
 pub(crate) use routes::routes;
 
+pub use crate::audit::Actor;
 pub use bundle::Built;
 pub use manifest::Manifest;
 
@@ -98,39 +98,6 @@ impl std::fmt::Display for Slot {
 /// Every slot as `[{id, name, description}]`.
 pub fn slots_view() -> Value {
     Value::Array(Slot::ALL.iter().map(|s| s.view()).collect())
-}
-
-/// Who made a change (audit `admin_id` / `detail.via`, `addons.updated_by`).
-#[derive(Clone, Debug)]
-pub enum Actor {
-    Admin { id: Uuid, email: String },
-    Cli,
-}
-
-impl Actor {
-    /// `updated_by` value: the admin's email, or `cli`.
-    pub fn label(&self) -> &str {
-        match self {
-            Self::Admin { email, .. } => email,
-            Self::Cli => "cli",
-        }
-    }
-
-    /// `admin_audit.admin_id` / `addon_versions.uploaded_by` (NULL for the CLI).
-    pub fn admin_id(&self) -> Option<Uuid> {
-        match self {
-            Self::Admin { id, .. } => Some(*id),
-            Self::Cli => None,
-        }
-    }
-
-    /// `detail.via` in audit rows.
-    pub fn via(&self) -> &'static str {
-        match self {
-            Self::Admin { .. } => "admin_api",
-            Self::Cli => "cli",
-        }
-    }
 }
 
 /// Tell every connected Copper that addons changed (SSE `addons` on `/v1/sync/events`); they

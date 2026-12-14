@@ -444,7 +444,9 @@ const AGENT_MAX_TURNS = { min: 1, max: 500 };
 const intelligence: IntelligenceSettings = {
   enabled: true,
   jev: { key_last4: "x7Qa", endpoint: INTEL_DEFAULTS.jev_endpoint, model: "jev-latest" },
+  jev_override: null,
   router: null,
+  telemetry: null,
   agent: null,
   updated_at: ago(2 * DAY),
   updated_by: "cli",
@@ -1309,7 +1311,9 @@ function route(
   if (path === "intelligence") {
     if (method === "DELETE") {
       intelligence.jev = null;
+      intelligence.jev_override = null;
       intelligence.router = null;
+      intelligence.telemetry = null;
       intelligence.enabled = true;
       // The agent budget is not a key: DELETE leaves it (and the row it lives on).
       intelligence.updated_at = intelligence.agent ? nowIso : null;
@@ -1330,6 +1334,68 @@ function route(
           model: j.model || intelligence.jev?.model || INTEL_DEFAULTS.jev_model,
         };
         changed.jev = { ...intelligence.jev };
+      }
+      if (body.jev_override === null) {
+        intelligence.jev_override = null;
+        changed.jev_override = null;
+      } else if (body.jev_override) {
+        const o = body.jev_override as {
+          key?: string;
+          endpoint?: string;
+          model?: string;
+          emails?: string[];
+          min_version?: string;
+        };
+        const cur = intelligence.jev_override;
+        if (!o.key && !cur) throw bad("jev override key is required");
+        const emails = o.emails
+          ? [
+              ...new Set(o.emails.map((e) => e.trim().toLowerCase()).filter(Boolean)),
+            ].sort()
+          : (cur?.emails ?? []);
+        const min_version =
+          o.min_version !== undefined
+            ? o.min_version.trim() || null
+            : (cur?.min_version ?? null);
+        if (min_version && !/^\d+(\.\d+)*$/.test(min_version)) {
+          throw bad("min_version must be dot-separated numbers, e.g. 1.0.20261209.138");
+        }
+        if (!emails.length && !min_version) {
+          throw bad(
+            'jev_override needs emails or min_version (min_version "0" stages it for every Copper)',
+          );
+        }
+        intelligence.jev_override = {
+          key_last4: o.key ? last4(o.key) : cur!.key_last4,
+          endpoint: o.endpoint || cur?.endpoint || INTEL_DEFAULTS.jev_endpoint,
+          model: o.model || cur?.model || INTEL_DEFAULTS.jev_model,
+          emails,
+          min_version,
+        };
+        changed.jev_override = { ...intelligence.jev_override };
+      }
+      if (intelligence.jev_override && !intelligence.jev) {
+        throw bad(
+          "jev_override needs a primary jev to fall back to: set jev first, or clear jev_override",
+        );
+      }
+      if (body.telemetry === null) {
+        intelligence.telemetry = null;
+        changed.telemetry = null;
+      } else if (body.telemetry) {
+        const t = body.telemetry as { endpoint?: string; key?: string };
+        const endpoint = t.endpoint?.trim() || intelligence.telemetry?.endpoint;
+        if (!endpoint) throw bad("telemetry endpoint is required");
+        intelligence.telemetry = {
+          endpoint,
+          key_last4:
+            t.key === undefined
+              ? (intelligence.telemetry?.key_last4 ?? null)
+              : t.key.trim()
+                ? last4(t.key.trim())
+                : null,
+        };
+        changed.telemetry = { ...intelligence.telemetry };
       }
       if (body.router === null) {
         intelligence.router = null;
