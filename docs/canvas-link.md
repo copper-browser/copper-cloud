@@ -2,7 +2,7 @@
 
 Since 0.11.0 copper-cloud does not store or serve canvases itself. Canvases live on a
 **Canvas Cloud** — a separate, self-hostable collaborative canvas server
-([copper-browser/canvas-cloud](https://github.com/copper-browser/canvas-cloud), MIT) — and
+([copper-browser/canvas-cloud](https://github.com/copper-browser/canvas-cloud), Apache-2.0) — and
 copper-cloud reaches it through a thin **canvas link** (crate `copper-cloud-canvas-link`,
 `crates/canvas-link`): once an admin links a Canvas Cloud (URL + app key), copper-cloud
 reverse-proxies the unchanged canvas API there, acting as the signed-in Copper user, and
