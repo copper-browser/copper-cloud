@@ -8,7 +8,7 @@
 //!   repository, so nothing here names a real value;
 //! * the public install/source URLs agree everywhere (Cargo metadata, `install.sh`, the
 //!   systemd unit, the README one-liner, `deploy/aws`);
-//! * the MIT license ships in the tree and in the release tarball.
+//! * the Apache license and NOTICE ship in the tree and in the release tarball.
 
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -359,9 +359,9 @@ fn public_source_and_install_urls_agree() {
         cargo.contains(&format!("repository = \"{repo_url}\"")),
         "Cargo.toml repository"
     );
-    assert!(cargo.contains("license = \"MIT\""), "Cargo.toml license");
+    assert!(cargo.contains("license = \"Apache-2.0\""), "Cargo.toml license");
     assert_eq!(env!("CARGO_PKG_REPOSITORY"), repo_url);
-    assert_eq!(env!("CARGO_PKG_LICENSE"), "MIT");
+    assert_eq!(env!("CARGO_PKG_LICENSE"), "Apache-2.0");
 
     let install = read("install.sh");
     assert!(
@@ -395,17 +395,24 @@ fn public_source_and_install_urls_agree() {
 }
 
 #[test]
-fn mit_license_ships() {
+fn apache_license_and_notice_ship() {
     let license = read("LICENSE");
-    assert!(license.starts_with("MIT License\n"), "LICENSE is MIT");
-    assert!(license.contains("Permission is hereby granted, free of charge"));
-    assert!(read("README.md").contains("[MIT](LICENSE)"));
+    assert!(license.contains("Apache License\n"), "LICENSE is Apache-2.0");
+    assert!(license.contains("Version 2.0, January 2004"));
+    assert!(read("README.md").contains("[Apache-2.0](LICENSE)"));
+    let notice = read("NOTICE");
+    assert!(notice.contains("Copyright 2026 The Copper Cloud contributors"));
     let release = read("ci/release.sh");
     assert!(release.contains("cp LICENSE \"$stage/LICENSE\""));
+    assert!(release.contains("cp NOTICE \"$stage/NOTICE\""));
     assert!(
         release
             .lines()
-            .any(|l| l.contains("tar -C \"$stage\"") && l.contains(" LICENSE")),
-        "LICENSE is in the release tarball"
+            .any(|line| {
+                line.contains("tar -C \"$stage\"")
+                    && line.contains(" LICENSE")
+                    && line.contains(" NOTICE")
+            }),
+        "LICENSE and NOTICE are in the release tarball"
     );
 }

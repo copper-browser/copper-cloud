@@ -176,4 +176,4 @@ container. The canvas-link tests run against an in-process mock Canvas Cloud. Re
 
 ## License
 
-[MIT](LICENSE)
+[Apache-2.0](LICENSE)

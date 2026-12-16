@@ -10,7 +10,7 @@ members = [
 [workspace.package]
 version = "0.14.0"
 edition = "2021"
-license = "MIT"
+license = "Apache-2.0"
 repository = "https://github.com/copper-browser/copper-cloud"
 homepage = "https://github.com/copper-browser/copper-cloud"
 documentation = "https://github.com/copper-browser/copper-cloud/tree/main/docs"

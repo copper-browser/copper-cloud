@@ -76,10 +76,11 @@ package() {
   cp packaging/copper-cloud.service "$stage/packaging/copper-cloud.service"
   cp README.md "$stage/README.md"
   cp LICENSE "$stage/LICENSE"
+  cp NOTICE "$stage/NOTICE"
   chmod 0755 "$stage/copper-cloud" "$stage/install.sh"
   file "$stage/copper-cloud"
   # Files at the archive root: `tar xzf … && sudo ./install.sh`.
-  tar -C "$stage" -czf "dist/$name.tar.gz" copper-cloud install.sh packaging README.md LICENSE
+  tar -C "$stage" -czf "dist/$name.tar.gz" copper-cloud install.sh packaging README.md LICENSE NOTICE
   (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
   cat "dist/$name.tar.gz.sha256"
 }
