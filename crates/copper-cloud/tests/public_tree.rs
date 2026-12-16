@@ -359,7 +359,10 @@ fn public_source_and_install_urls_agree() {
         cargo.contains(&format!("repository = \"{repo_url}\"")),
         "Cargo.toml repository"
     );
-    assert!(cargo.contains("license = \"Apache-2.0\""), "Cargo.toml license");
+    assert!(
+        cargo.contains("license = \"Apache-2.0\""),
+        "Cargo.toml license"
+    );
     assert_eq!(env!("CARGO_PKG_REPOSITORY"), repo_url);
     assert_eq!(env!("CARGO_PKG_LICENSE"), "Apache-2.0");
 
@@ -397,7 +400,10 @@ fn public_source_and_install_urls_agree() {
 #[test]
 fn apache_license_and_notice_ship() {
     let license = read("LICENSE");
-    assert!(license.contains("Apache License\n"), "LICENSE is Apache-2.0");
+    assert!(
+        license.contains("Apache License\n"),
+        "LICENSE is Apache-2.0"
+    );
     assert!(license.contains("Version 2.0, January 2004"));
     assert!(read("README.md").contains("[Apache-2.0](LICENSE)"));
     let notice = read("NOTICE");
@@ -406,13 +412,11 @@ fn apache_license_and_notice_ship() {
     assert!(release.contains("cp LICENSE \"$stage/LICENSE\""));
     assert!(release.contains("cp NOTICE \"$stage/NOTICE\""));
     assert!(
-        release
-            .lines()
-            .any(|line| {
-                line.contains("tar -C \"$stage\"")
-                    && line.contains(" LICENSE")
-                    && line.contains(" NOTICE")
-            }),
+        release.lines().any(|line| {
+            line.contains("tar -C \"$stage\"")
+                && line.contains(" LICENSE")
+                && line.contains(" NOTICE")
+        }),
         "LICENSE and NOTICE are in the release tarball"
     );
 }
