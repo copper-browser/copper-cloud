@@ -2,7 +2,7 @@
 # .github/workflows/ci.yml. The three steps run in parallel. `$$` escapes `$` for Woodpecker.
 # Native PostgreSQL only: --pg-admin-url gives the test step one isolated database (both test
 # harnesses share it: core uses `public`, canvas-migrate a schema per test).
-# --kache (ci-dagger v0.16.0): shared Rust compiler cache, read-only on pull requests; prints 'kache: disabled' until the VMs have the credential.
+# --kache (ci-dagger v0.18.0): Forge's shared compiler cache, read-only on pull requests; prints a fallback notice if remote credentials are unavailable.
 labels:
   tier: "0"
 when:
@@ -16,10 +16,10 @@ steps:
     image: bash
     commands:
       - >-
-        ci-dagger v0.16.0 rust --src=. --repo=copper-cloud --kache=file:///etc/woodpecker/kache.env --apt=shellcheck
+        ci-dagger v0.18.0 rust --src=. --repo=copper-cloud --kache=file:///etc/woodpecker/kache.env --env=TMPDIR=/var/tmp --apt=shellcheck
         --dep-cache=registry.dev.exowatt.com/cache --dep-cache-password=file:///etc/woodpecker/zot-ci-cache
         --run='cargo fmt --all --check
-        && cargo clippy --workspace --all-targets --locked -j4 -- -D warnings
+        && forge clippy --workspace --all-targets --locked -j4 -- -D warnings
         && shellcheck -s sh install.sh
         && sh install.sh --print-unit | diff -u packaging/copper-cloud.service -'
 
@@ -35,12 +35,13 @@ steps:
     image: bash
     commands:
       - >-
-        ci-dagger v0.16.0 rust --src=. --repo=copper-cloud --kache=file:///etc/woodpecker/kache.env
+        ci-dagger v0.18.0 rust --src=. --repo=copper-cloud --kache=file:///etc/woodpecker/kache.env --env=TMPDIR=/var/tmp
         --pg-admin-url=file:///etc/woodpecker/pg-ci-test-url
         --database-env=DATABASE_URL,COPPER_CLOUD_TEST_DATABASE_URL,COPPER_CLOUD_TEST_MIGRATE_DATABASE_URL
         --dep-cache=registry.dev.exowatt.com/cache --dep-cache-password=file:///etc/woodpecker/zot-ci-cache
-        --run='bash ci/release.sh portal
-        && cargo test --workspace --locked -j4 -- --test-threads=4
-        && cargo run --locked -j4 -q -- init-config --write /tmp/cc.toml --database-url "$$DATABASE_URL"
-        && cargo run --locked -j4 -q -- --config /tmp/cc.toml tls-init
-        && cargo run --locked -j4 -q -- --config /tmp/cc.toml link-code | grep -q "^copper-cloud://localhost:8443/#k="'
+        --run='mkdir -p "$$TMPDIR"
+        && bash ci/release.sh portal
+        && forge test --workspace --locked -j4 -- --test-threads=4
+        && forge run --locked -j4 -q -- init-config --write "$$TMPDIR/cc.toml" --database-url "$$DATABASE_URL"
+        && forge run --locked -j4 -q -- --config "$$TMPDIR/cc.toml" tls-init
+        && forge run --locked -j4 -q -- --config "$$TMPDIR/cc.toml" link-code | grep -q "^copper-cloud://localhost:8443/#k="'
