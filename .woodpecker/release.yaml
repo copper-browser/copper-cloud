@@ -1,10 +1,8 @@
-# Roadrunner release (Woodpecker + Dagger, https://cicd.apps.exowatt.com); mirrors the
-# legacy release recipe without invoking GitHub Actions. A tag builds both Linux archives
-# (glibc 2.28 baseline, portal embedded) in rust:1.100.1-trixie and publishes the GitHub
-# release with generated notes. The helper checksum-verifies Forge v0.2.2 and uses the
-# cargo-zigbuild shim to preserve the 2.28 target while compiling with Forge; raw Dagger
-# exports the archives because ci-dagger's rust primitive returns logs, not files. Manual
-# RELEASE_TAG=vX.Y.Z runs build only and publish nothing. Logic: ci/release.sh.
+# Roadrunner release (Woodpecker + Dagger, https://cicd.apps.exowatt.com); port of
+# .github/workflows/release.yml. A pushed v* tag builds both Linux archives (glibc 2.28
+# baseline, portal embedded) in a rust container on the engine and publishes the GitHub
+# release with generated notes. Manual run with the variable RELEASE_TAG=vX.Y.Z: a dry run (builds the
+# checked-out commit, whose crate version must equal the tag; publishes nothing). Logic: ci/release.sh.
 # `$$` escapes `$` for Woodpecker.
 labels:
   tier: "0"
