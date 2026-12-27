@@ -126,6 +126,14 @@ pub const fn sealed_len(n: usize) -> usize {
 mod tests {
     use super::*;
 
+    /// Without these flags (`.cargo/config.toml`) the crates use software AES on ARM.
+    #[cfg(all(target_arch = "aarch64", target_os = "linux", target_env = "gnu"))]
+    #[test]
+    #[allow(unexpected_cfgs, clippy::assertions_on_constants)]
+    fn arm_builds_enable_hardware_aes() {
+        assert!(cfg!(aes_armv8) && cfg!(polyval_armv8));
+    }
+
     #[test]
     fn seal_open_roundtrip() {
         let key = Crypto::new_key();

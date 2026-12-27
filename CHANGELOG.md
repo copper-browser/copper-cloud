@@ -15,6 +15,9 @@ Hardening found by the AEL spec review. No migrations.
 - **One device-delete cascade**: `DELETE /v1/devices/{id}` and `DELETE /admin/api/devices/{id}`
   share `auth::remove_device` (sessions, `tabs:<id>` doc + revisions, agent link + tokens).
 - **Portal**: the AI keys page shows and edits the staged Jev and the Agent Telemetry collector.
+- **Addon people lists** take the documented 5,000 emails: `PATCH /admin/api/addons/{id}` accepts
+  bodies up to 2 MiB (it answered `413` above 16 KiB, around 500 people).
+- **Faster encryption on ARM**: aarch64 builds use the CPU's AES instructions where it has them.
 
 ## 0.14.0
 

@@ -460,6 +460,26 @@ async fn admin_upload_rules_patch_delete_and_audit() {
         .contains(&json!("addons")));
 }
 
+/// The documented 5,000 people fit in one PATCH, however long their emails are.
+#[tokio::test]
+async fn a_full_people_list_fits_in_one_patch() {
+    let s = start().await;
+    s.create_admin().await;
+    let c = s.admin_login().await;
+    let r = upload(&s, &c, "agent-sidebar", addon_zip(ID, "1.0.0", "a")).await;
+    assert_eq!(r.status(), 201);
+    let mut people: Vec<String> = (0..5000)
+        .map(|i| format!("{i:0>242}@example.com"))
+        .collect();
+    assert_eq!(people[0].len(), 254);
+    let r = patch(&s, &c, ID, json!({ "people": people })).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(json_of(r).await["people"].as_array().unwrap().len(), 5000);
+    people.push("one.more@example.com".into());
+    let r = patch(&s, &c, ID, json!({ "people": people })).await;
+    assert_eq!(r.status(), 400);
+}
+
 #[tokio::test]
 async fn admin_addon_routes_require_session_and_csrf() {
     let s = start().await;
