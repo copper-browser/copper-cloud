@@ -124,7 +124,8 @@ rustls only (ring provider), TLS 1.2+ with rustls' safe defaults; HTTP/2 or HTTP
   rows are purged hourly. Password change revokes all other sessions; `admin reset-password`,
   `admin disable-user` and the portal's disable / reset-password revoke all (disable also
   disconnects the user's live canvas peers on the linked Canvas Cloud: at once from the portal,
-  within 10 minutes — the reconcile loop — from the CLI).
+  within 10 minutes — the reconcile loop — from the CLI). All of these also delete the user's
+  unused pairing codes, and close canvas sockets of the revoked sessions within 10 s.
 - Rate limiting: `limits.auth_per_minute` (10) per client IP on `/v1/auth/*` (signup, login,
   logout, password, pair; `GET /v1/auth/me` and pairing-code management are exempt because a
   256-bit bearer token cannot be brute-forced and clients use them as status probes). IPv6
@@ -324,7 +325,7 @@ integration's domains (`POST /v1/agents/pair`). With `create_users`, the service
 create those accounts. **That is admin-level power over those domains**: hand the key only to
 services trusted like an admin, narrow its domains, turn `create_users` off where possible, and
 rotate/revoke it from the portal or the CLI. Revocation also signs out every agent device the
-integration paired: their sessions are deleted and their gate keys revoked. Re-pairing a device
+integration paired: their unused codes and sessions are deleted and their gate keys revoked. Re-pairing a device
 replaces its previous session and gate key, so a leaked session for an agent device dies at
 the next pairing. Every pairing and every key change is audited. The route is not rate
 limited, because the key is unguessable, and it is checked by shape before any database lookup.

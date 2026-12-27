@@ -622,6 +622,69 @@ async fn next_data(ws: &mut Ws) -> Message {
     }
 }
 
+#[tokio::test]
+async fn proxy_serves_only_its_own_paths() {
+    let (s, _c, m, ana, _bob) = setup().await;
+    // reqwest would resolve the dots before sending, so write the requests by hand.
+    for path in [
+        "/v1/canvases/../info",
+        "/v1/canvases/%2e%2e/info",
+        "/v1/canvases/c1/..\\..\\info",
+        "/v1/canvases/./c1",
+    ] {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let before = m.st.requests.lock().unwrap().len();
+        let mut c = tokio::net::TcpStream::connect(s.addr).await.unwrap();
+        let request = format!(
+            "GET {path} HTTP/1.1\r\nHost: x\r\nX-Copper-Instance: {}\r\n\
+             Authorization: Bearer {}\r\nConnection: close\r\n\r\n",
+            s.key(),
+            ana.token
+        );
+        c.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        c.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 404"), "{path}: {answer}");
+        let after = m.st.requests.lock().unwrap().len();
+        assert_eq!(after, before, "{path} reached Canvas Cloud");
+    }
+}
+
+/// Removing a device closes its open room; the user's other devices stay connected.
+#[tokio::test]
+async fn websocket_closes_when_its_device_is_removed() {
+    let (s, _c, _m, ana, _bob) = setup().await;
+    let r = s.login("ana@example.com", PASSWORD, &new_device()).await;
+    let phone = session_from(&json_of(r).await);
+    let (mut room, _) = ws_connect(&s, &ana, "c1").await.unwrap();
+    let (mut phone_room, _) = ws_connect(&s, &phone, "c1").await.unwrap();
+    let r = s
+        .authed(
+            Method::DELETE,
+            &format!("/v1/devices/{}", phone.device_id),
+            &ana,
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let wait = copper_cloud_canvas_link::ws::SESSION_CHECK_EVERY + Duration::from_secs(5);
+    let closed = tokio::time::timeout(wait, async {
+        loop {
+            match phone_room.next().await {
+                Some(Ok(Message::Close(frame))) => break frame.unwrap().code,
+                Some(Ok(_)) => {}
+                other => panic!("{other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the removed device's room stayed open");
+    assert_eq!(closed, CloseCode::Away);
+    room.send(Message::Binary(vec![7].into())).await.unwrap();
+    assert_eq!(next_data(&mut room).await, Message::Binary(vec![7].into()));
+}
+
 /// Canvas App's room socket: a browser cannot set headers on a WebSocket, so the session
 /// and the gate credential both ride in the query.
 #[tokio::test]

@@ -12,6 +12,18 @@ Hardening found by the AEL spec review. No migrations.
 - **Staged Jev guard**: `PUT /admin/api/intelligence` / `copper-cloud intelligence set` refuse a
   `jev_override` with neither emails nor `min_version` (use `min_version "0"` for every Copper)
   and an override without a primary `jev` to fall back to (`400`).
+- **Password hashing stays memory-bounded** when clients hang up: a hash keeps its slot until it is
+  done, on user and admin sign-in alike.
+- **Signed-out devices lose their open canvases**: a canvas WebSocket closes (`1001`) within 10 s of
+  its session ending (device removed, sign-out, password change or reset).
+- **Pairing codes end with the sessions**: a password change or reset, signing out everywhere,
+  disabling the user and revoking an agent integration now also delete the unused codes.
+- **Gate keys end with their device**: in `directory` mode, removing a device revokes the access key
+  minted for it, and pairing or SSO on the same device replaces its previous key.
+- **`copper-cloud admin delete-user`** also deletes the access keys and legacy canvas invites
+  addressed to the person, like the portal does.
+- **Canvas proxy**: a path the HTTP client would rewrite (`..` segments) is a `404` instead of being
+  forwarded to Canvas Cloud.
 - **One device-delete cascade**: `DELETE /v1/devices/{id}` and `DELETE /admin/api/devices/{id}`
   share `auth::remove_device` (sessions, `tabs:<id>` doc + revisions, agent link + tokens).
 - **Portal**: the AI keys page shows and edits the staged Jev and the Agent Telemetry collector.

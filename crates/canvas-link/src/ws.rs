@@ -8,7 +8,8 @@
 //!    frames both ways, byte-exact. Each side keeps its own ping/pong; there is no idle
 //!    timeout (rooms are long-lived). A close from either side is forwarded with the same
 //!    code and reason (4403, 4404, 1001, …); a lost upstream closes the client with 1011;
-//!    copper-cloud shutting down closes the client with 1001.
+//!    copper-cloud shutting down, or the session ending (sign-out, removed device, password
+//!    change; checked every [`SESSION_CHECK_EVERY`]), closes the client with 1001.
 
 use std::time::Duration;
 
@@ -26,6 +27,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame as TClose, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{self, Message as TMessage, Utf8Bytes as TUtf8};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+use uuid::Uuid;
 
 use crate::proxy::{jit_provision, rejected, Forward};
 use crate::upstream::{error_fields, root_cause, CANVAS_USER_HEADER};
@@ -38,6 +40,8 @@ pub const MAX_MESSAGE_BYTES: usize = 64 << 20;
 pub const MAX_FRAME_BYTES: usize = 16 << 20;
 /// copper-cloud → Copper keep-alive ping interval (no idle timeout is enforced).
 pub const PING_EVERY: Duration = Duration::from_secs(30);
+/// How often an open pipe checks that its session still exists.
+pub const SESSION_CHECK_EVERY: Duration = Duration::from_secs(10);
 /// Upstream TCP + TLS + WebSocket handshake budget.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// A frame that cannot be written within this long ends the pipe (a wedged peer).
@@ -47,7 +51,7 @@ const CLOSE_GRACE: Duration = Duration::from_secs(5);
 
 /// Close codes copper-cloud itself sends on the pipe.
 pub mod close {
-    /// copper-cloud is shutting down.
+    /// copper-cloud is shutting down, or the session ended.
     pub const GOING_AWAY: u16 = 1001;
     /// The upstream connection was lost; reconnect.
     pub const SERVER_ERROR: u16 = 1011;
@@ -103,9 +107,10 @@ pub(crate) async fn proxy(
         }
     };
     let link = link.clone();
+    let session_id = fwd.session_id;
     ws.max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_FRAME_BYTES)
-        .on_upgrade(move |socket| pipe(link, socket, upstream))
+        .on_upgrade(move |socket| pipe(link, session_id, socket, upstream))
 }
 
 async fn connect(active: &Active, fwd: &Forward) -> Result<Upstream, ConnectError> {
@@ -162,6 +167,16 @@ async fn flagged(rx: &mut watch::Receiver<bool>) {
     }
 }
 
+/// Resolves once `session_id` is revoked or expired.
+async fn session_ended(link: &CanvasLink, session_id: Uuid) {
+    loop {
+        tokio::time::sleep(SESSION_CHECK_EVERY).await;
+        if !copper_cloud_core::sync::session_alive(&link.state().db, session_id).await {
+            return;
+        }
+    }
+}
+
 fn to_upstream_close(frame: Option<AxClose>) -> Option<TClose> {
     let f = frame?;
     sendable(f.code).then(|| TClose {
@@ -196,10 +211,12 @@ async fn timed<F: std::future::Future<Output = Result<(), E>>, E>(f: F) -> bool 
 }
 
 #[allow(clippy::too_many_lines)]
-async fn pipe(link: CanvasLink, client: WebSocket, upstream: Upstream) {
+async fn pipe(link: CanvasLink, session_id: Uuid, client: WebSocket, upstream: Upstream) {
     metrics::gauge!("canvas_link_ws_pipes").increment(1.0);
     let mut shutdown = copper_cloud_core::shutdown::subscribe();
     let mut closing = link.closing();
+    let ended = session_ended(&link, session_id);
+    tokio::pin!(ended);
     let (mut c_tx, mut c_rx) = client.split();
     let (mut u_tx, mut u_rx) = upstream.split();
     let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_EVERY, PING_EVERY);
@@ -297,11 +314,15 @@ async fn pipe(link: CanvasLink, client: WebSocket, upstream: Upstream) {
                 }
             }
             () = flagged(&mut shutdown) => {
-                going_away(&mut c_tx, &mut u_tx).await;
+                going_away(&mut c_tx, &mut u_tx, "server shutting down").await;
+                break;
+            }
+            () = &mut ended => {
+                going_away(&mut c_tx, &mut u_tx, "session ended").await;
                 break;
             }
             () = flagged(&mut closing) => {
-                going_away(&mut c_tx, &mut u_tx).await;
+                going_away(&mut c_tx, &mut u_tx, "server shutting down").await;
                 break;
             }
         }
@@ -309,24 +330,21 @@ async fn pipe(link: CanvasLink, client: WebSocket, upstream: Upstream) {
     metrics::gauge!("canvas_link_ws_pipes").decrement(1.0);
 }
 
-async fn going_away<C, U>(c_tx: &mut C, u_tx: &mut U)
+async fn going_away<C, U>(c_tx: &mut C, u_tx: &mut U, reason: &'static str)
 where
     C: futures::Sink<AxMessage> + Unpin,
     U: futures::Sink<TMessage> + Unpin,
 {
     let _ = tokio::time::timeout(
         CLOSE_GRACE,
-        c_tx.send(AxMessage::Close(Some(own_close(
-            close::GOING_AWAY,
-            "server shutting down",
-        )))),
+        c_tx.send(AxMessage::Close(Some(own_close(close::GOING_AWAY, reason)))),
     )
     .await;
     let _ = tokio::time::timeout(
         CLOSE_GRACE,
         u_tx.send(TMessage::Close(Some(TClose {
             code: CloseCode::Away,
-            reason: "server shutting down".into(),
+            reason: reason.into(),
         }))),
     )
     .await;

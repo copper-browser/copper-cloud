@@ -981,7 +981,7 @@ async fn update_user(
     if let Some(d) = req.disabled {
         detail.insert("disabled".into(), Value::Bool(d));
         if d {
-            let revoked = auth::revoke_sessions(&mut *tx, id).await?;
+            let revoked = auth::revoke_sessions(&mut tx, id).await?;
             detail.insert("revoked_sessions".into(), Value::from(revoked));
         }
     }
@@ -1010,6 +1010,35 @@ async fn update_user(
     Ok(Json(row))
 }
 
+/// Delete a user's row and the credentials and invites addressed to them; everything keyed by
+/// `user_id` (sessions, devices, sync docs, history, pairing codes, legacy canvas rows,
+/// memberships) goes with the user row (FK cascade). [`ApiError::NotFound`] if already gone.
+pub(crate) async fn delete_user_rows(
+    conn: &mut sqlx::PgConnection,
+    id: Uuid,
+    email: &str,
+) -> ApiResult<()> {
+    // The user first: this waits for a pairing in flight, whose access key the next delete
+    // then sees.
+    let deleted = sqlx::query("DELETE FROM users WHERE id = $1")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?
+        .rows_affected();
+    if deleted == 0 {
+        return Err(ApiError::NotFound);
+    }
+    sqlx::query("DELETE FROM access_keys WHERE lower(email) = lower($1)")
+        .bind(email)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("DELETE FROM canvas_invites WHERE lower(email) = lower($1)")
+        .bind(email)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 async fn delete_user(
     State(state): State<SharedState>,
     Extension(link): Extension<CanvasLink>,
@@ -1021,26 +1050,8 @@ async fn delete_user(
         .await?
         .ok_or(ApiError::NotFound)?;
     let mut tx = state.db.begin().await?;
-    // Credentials and invites addressed to this person; everything keyed by user_id
-    // (sessions, devices, sync docs, history, pairing codes, legacy canvas rows,
-    // memberships) goes with the user row (FK cascade). Their canvases on the linked Canvas
-    // Cloud are deleted there through the outbox below.
-    sqlx::query("DELETE FROM access_keys WHERE lower(email) = lower($1)")
-        .bind(&email)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM canvas_invites WHERE lower(email) = lower($1)")
-        .bind(&email)
-        .execute(&mut *tx)
-        .await?;
-    let deleted = sqlx::query("DELETE FROM users WHERE id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-    if deleted == 0 {
-        return Err(ApiError::NotFound);
-    }
+    // Their canvases on the linked Canvas Cloud are deleted there through the outbox below.
+    delete_user_rows(&mut tx, id, &email).await?;
     audit(
         &mut *tx,
         s.admin_id,
@@ -1080,7 +1091,7 @@ async fn reset_user_password(
         .bind(&hash)
         .execute(&mut *tx)
         .await?;
-    let revoked = auth::revoke_sessions(&mut *tx, id).await?;
+    let revoked = auth::revoke_sessions(&mut tx, id).await?;
     audit(
         &mut *tx,
         s.admin_id,

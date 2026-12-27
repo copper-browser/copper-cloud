@@ -328,6 +328,40 @@ pub async fn mint_access_key(
     Ok((id, key))
 }
 
+/// Revoke the live gate keys minted for `users`' device `device_id` (pairing, SSO).
+pub(crate) async fn revoke_device_keys(
+    conn: &mut sqlx::PgConnection,
+    users: &[Uuid],
+    device_id: Uuid,
+) -> ApiResult<()> {
+    sqlx::query(
+        "UPDATE access_keys SET revoked_at = now()
+         WHERE created_by_user = ANY($1) AND device_id = $2 AND revoked_at IS NULL",
+    )
+    .bind(users)
+    .bind(device_id)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Whether `key` was the gate key of a device that has since been removed.
+pub(crate) async fn is_removed_devices_key(db: &sqlx::PgPool, key: &[u8]) -> ApiResult<bool> {
+    if !std::str::from_utf8(key).is_ok_and(plausible_access_key) {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM access_keys k
+             WHERE k.key_sha256 = $1 AND k.revoked_at IS NOT NULL AND k.device_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM devices d
+                               WHERE d.user_id = k.created_by_user AND d.id = k.device_id))",
+    )
+    .bind(&ids::sha256(key)[..])
+    .fetch_one(db)
+    .await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

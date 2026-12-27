@@ -6,7 +6,7 @@
 //!   SHA-256(token). Sliding 90-day expiry, touched at most once a minute.
 //! * Devices: client-generated UUIDs, scoped per user.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use argon2::password_hash::{PasswordHash, PasswordHasher as _, PasswordVerifier as _, SaltString};
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -18,7 +18,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::OffsetDateTime;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use crate::access::{self, AccessMode, Gate, GateIdentity};
@@ -189,18 +189,26 @@ fn argon2() -> Argon2<'static> {
 }
 
 /// Bounds concurrent Argon2 computations (each holds 64 MiB).
-fn hash_slots() -> &'static Semaphore {
-    static SLOTS: OnceLock<Semaphore> = OnceLock::new();
+fn hash_slots() -> &'static Arc<Semaphore> {
+    static SLOTS: OnceLock<Arc<Semaphore>> = OnceLock::new();
     SLOTS.get_or_init(|| {
         let cpus = std::thread::available_parallelism().map_or(2, std::num::NonZero::get);
-        Semaphore::new(cpus.clamp(2, 8))
+        Arc::new(Semaphore::new(cpus.clamp(2, 8)))
     })
+}
+
+/// A slot for one Argon2 computation. Move it into the blocking closure: the computation keeps
+/// running when its request is dropped, so the closure, not the request, must hold the slot.
+async fn hash_slot() -> ApiResult<OwnedSemaphorePermit> {
+    let slots = Arc::clone(hash_slots());
+    slots.acquire_owned().await.map_err(ApiError::internal)
 }
 
 /// Argon2id PHC string for `password` (runs on the blocking pool).
 pub async fn hash_password(password: String) -> ApiResult<String> {
-    let _permit = hash_slots().acquire().await.map_err(ApiError::internal)?;
+    let slot = hash_slot().await?;
     tokio::task::spawn_blocking(move || {
+        let _slot = slot;
         let salt = SaltString::generate(&mut rand::rngs::OsRng);
         argon2()
             .hash_password(password.as_bytes(), &salt)
@@ -213,9 +221,10 @@ pub async fn hash_password(password: String) -> ApiResult<String> {
 /// Constant-work verify. `hash = None` (unknown user) still burns one Argon2 computation so
 /// response timing does not reveal which emails exist.
 pub async fn verify_password(password: String, hash: Option<String>) -> ApiResult<bool> {
-    let _permit = hash_slots().acquire().await.map_err(ApiError::internal)?;
+    let slot = hash_slot().await?;
     tokio::task::spawn_blocking(move || {
         static DUMMY: OnceLock<String> = OnceLock::new();
+        let _slot = slot;
         let real = hash.is_some();
         let hash = hash.unwrap_or_else(|| {
             DUMMY
@@ -632,7 +641,10 @@ async fn logout(
             .all
     };
     let revoked = if all {
-        revoke_sessions(&state.db, user.user_id).await?
+        let mut tx = state.db.begin().await?;
+        let revoked = revoke_sessions(&mut tx, user.user_id).await?;
+        tx.commit().await?;
+        revoked
     } else {
         sqlx::query("DELETE FROM sessions WHERE id = $1 AND user_id = $2")
             .bind(user.session_id)
@@ -695,6 +707,7 @@ async fn change_password(
         .execute(&mut *tx)
         .await?;
     // Every other session must sign in again with the new password.
+    delete_unused_codes(&mut tx, user.user_id).await?;
     let revoked = sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND id <> $2")
         .bind(user.user_id)
         .bind(user.session_id)
@@ -749,8 +762,8 @@ async fn rename_device(
     Ok(Json(device))
 }
 
-/// Remove a device: revokes its sessions (FK cascade), deletes its `tabs:<id>` doc and that
-/// doc's revisions, and turns off its device-agent link and agent tokens.
+/// Remove a device: revokes its sessions (FK cascade) and gate keys, deletes its `tabs:<id>` doc
+/// and that doc's revisions, and turns off its device-agent link and agent tokens.
 async fn delete_device(
     State(state): State<SharedState>,
     user: AuthUser,
@@ -783,7 +796,8 @@ pub struct RemovedDevice {
 
 /// The device-delete cascade, inside the caller's transaction: deletes the `devices` row(s)
 /// with id `device_id` (of `user_id` only, if given) and with them their sessions (FK
-/// cascade), their `tabs:<id>` doc + revisions and their agent link + tokens.
+/// cascade), the gate keys minted for them, their `tabs:<id>` doc + revisions and their agent
+/// link + tokens.
 /// [`ApiError::NotFound`] when no device matched.
 pub async fn remove_device(
     conn: &mut sqlx::PgConnection,
@@ -801,25 +815,37 @@ pub async fn remove_device(
     if users.is_empty() {
         return Err(ApiError::NotFound);
     }
+    crate::access::revoke_device_keys(conn, &users, device_id).await?;
     crate::sync::delete_tabs_doc(conn, &users, device_id).await?;
     let agent = crate::device_agent::revoke_device(conn, &users, device_id).await?;
     Ok(RemovedDevice { users, agent })
 }
 
-/// Sign a user out everywhere (disable, password reset); returns the sessions revoked.
-pub async fn revoke_sessions<'e, E>(db: E, user_id: Uuid) -> ApiResult<u64>
-where
-    E: sqlx::PgExecutor<'e>,
-{
+/// Sign a user out everywhere (disable, password reset) and drop their unused pairing codes,
+/// inside the caller's transaction; returns the sessions revoked.
+pub async fn revoke_sessions(conn: &mut sqlx::PgConnection, user_id: Uuid) -> ApiResult<u64> {
+    delete_unused_codes(conn, user_id).await?;
     Ok(sqlx::query("DELETE FROM sessions WHERE user_id = $1")
         .bind(user_id)
-        .execute(db)
+        .execute(conn)
         .await?
         .rows_affected())
 }
 
+/// Drop a user's unused pairing codes. Run it before deleting sessions: it waits for a
+/// redemption in flight, whose new session the session delete then sees.
+async fn delete_unused_codes(conn: &mut sqlx::PgConnection, user_id: Uuid) -> ApiResult<()> {
+    sqlx::query("DELETE FROM pairing_codes WHERE user_id = $1 AND used_at IS NULL")
+        .bind(user_id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use futures::FutureExt as _;
+
     use super::*;
 
     #[test]
@@ -872,5 +898,12 @@ mod tests {
         assert!(!verify_password("anything at all".into(), None)
             .await
             .unwrap());
+
+        // A request dropped mid-hash (its client hung up) keeps its slot until the hash is done.
+        // Here, not in a test of its own: the slots are process-wide.
+        for _ in 0..hash_slots().available_permits() {
+            assert!(verify_password("x".into(), None).now_or_never().is_none());
+        }
+        assert_eq!(hash_slots().available_permits(), 0);
     }
 }

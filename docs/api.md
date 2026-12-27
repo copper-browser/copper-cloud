@@ -203,8 +203,8 @@ works (access keys are not tied to an account for login).
 
 ### `POST /v1/auth/logout` 🔒
 
-Body optional: `{"all": true}` revokes every session of the user, otherwise only the current
-one. `200 {"ok": true, "revoked": 1}`.
+Body optional: `{"all": true}` revokes every session of the user (and deletes their unused pairing
+codes), otherwise only the current one. `200 {"ok": true, "revoked": 1}`.
 
 ### `GET /v1/auth/me` 🔒
 
@@ -225,7 +225,8 @@ device can start pulling from 0, or from here to skip backfill.
 { "old": "current password", "new": "new password ≥ 10 chars" }
 ```
 
-`200 {"ok": true, "revoked_sessions": 2}` — every *other* session is revoked. Wrong `old` →
+`200 {"ok": true, "revoked_sessions": 2}` — every *other* session is revoked, and unused pairing
+codes are deleted. Wrong `old` →
 `401 {"error":"credentials"}` (also for an SSO-only account, which has no password). Synced
 data is unaffected (data keys are wrapped by the server
 master key, not the password).
@@ -445,7 +446,7 @@ Most recently seen first.
 
 ### `DELETE /v1/devices/{id}`
 
-Revokes the device's sessions, deletes its `tabs:<id>` doc, and turns off its
+Revokes the device's sessions and the access key pairing or SSO minted for it, deletes its `tabs:<id>` doc, and turns off its
 [device agent](#device-agent-relay) link (its stream closes with `revoked`) and agent tokens.
 `200 {"ok": true}`.
 

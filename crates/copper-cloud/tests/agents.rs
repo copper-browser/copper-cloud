@@ -361,7 +361,11 @@ async fn rotate_and_revoke() {
     assert_eq!(me(&s, s.key(), &token).await, 401);
     assert_eq!(me(&s, s.key(), &token2).await, 200);
 
-    // Revoke: key dead, agent devices signed out; idempotent.
+    let other = new_device();
+    let unused =
+        json_of(agent_pair(&s, Some(&new_key), pair_body("z@example.com", &other)).await).await;
+
+    // Revoke: key dead, agent devices signed out, unused codes gone; idempotent.
     let r = s
         .admin(Method::DELETE, &format!("integrations/{id}"), Some(&cookie))
         .send()
@@ -376,6 +380,12 @@ async fn rotate_and_revoke() {
     )
     .await;
     assert_eq!(me(&s, s.key(), &token2).await, 401);
+    expect_error(
+        redeem(&s, unused["code"].as_str().unwrap(), &other).await,
+        401,
+        "pairing_code",
+    )
+    .await;
     let r = s
         .admin(Method::DELETE, &format!("integrations/{id}"), Some(&cookie))
         .send()

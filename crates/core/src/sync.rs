@@ -1167,7 +1167,7 @@ impl Drop for SubscriberGauge {
     }
 }
 
-pub(crate) async fn session_alive(db: &sqlx::PgPool, session_id: Uuid) -> bool {
+pub async fn session_alive(db: &sqlx::PgPool, session_id: Uuid) -> bool {
     sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND expires_at > now())",
     )

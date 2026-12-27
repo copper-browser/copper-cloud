@@ -105,7 +105,7 @@ async fn dispatch(cfg: &Config, pool: &sqlx::PgPool, cmd: AdminCommand) -> anyho
                 .bind(&hash)
                 .execute(&mut *tx)
                 .await?;
-            let revoked = auth::revoke_sessions(&mut *tx, id).await.map_err(api)?;
+            let revoked = auth::revoke_sessions(&mut tx, id).await.map_err(api)?;
             tx.commit().await?;
             println!("password reset for {email}; revoked {revoked} session(s)");
         }
@@ -116,10 +116,11 @@ async fn dispatch(cfg: &Config, pool: &sqlx::PgPool, cmd: AdminCommand) -> anyho
             }
             // Their agent tokens stop working at once; a running server closes their phones'
             // agent streams within its device-agent user sweep (10 s).
-            sqlx::query("DELETE FROM users WHERE id = $1")
-                .bind(id)
-                .execute(pool)
-                .await?;
+            let mut tx = pool.begin().await?;
+            crate::admin_api::delete_user_rows(&mut tx, id, email.trim())
+                .await
+                .map_err(api)?;
+            tx.commit().await?;
             println!("deleted {email}");
         }
         AdminCommand::DisableUser { email } => {
@@ -130,7 +131,7 @@ async fn dispatch(cfg: &Config, pool: &sqlx::PgPool, cmd: AdminCommand) -> anyho
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-            let revoked = auth::revoke_sessions(&mut *tx, id).await.map_err(api)?;
+            let revoked = auth::revoke_sessions(&mut tx, id).await.map_err(api)?;
             tx.commit().await?;
             println!("disabled {email}; revoked {revoked} session(s)");
         }

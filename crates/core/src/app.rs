@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use axum::extract::{OriginalUri, Request, State};
+use axum::http::header::AUTHORIZATION;
 use axum::middleware::{from_fn_with_state, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -169,7 +170,8 @@ fn query_credential(query: Option<&str>) -> Option<String> {
 /// `X-Copper-Instance` — the shared instance key (only while `access_mode = open`, compared
 /// in constant time) or a valid access key — else 401 `{"error":"instance_key"}`. A canvas
 /// room socket without the header may carry it as `?instance=` instead ([`INSTANCE_QUERY`]).
-/// The accepted credential is attached as a [`GateIdentity`] extension.
+/// The accepted credential is attached as a [`GateIdentity`] extension. A signed-in request
+/// with the revoked key of a removed device gets 401 `session` instead: Copper signs out on that.
 pub async fn instance_gate(
     State(state): State<SharedState>,
     mut req: Request,
@@ -191,7 +193,14 @@ pub async fn instance_gate(
             req.extensions_mut().insert(identity);
             next.run(req).await
         }
-        Ok(None) => ApiError::Unauthorized("instance_key").into_response(),
+        Ok(None) => {
+            let removed = req.headers().contains_key(AUTHORIZATION)
+                && crate::access::is_removed_devices_key(&state.db, &presented)
+                    .await
+                    .unwrap_or(false);
+            let reason = if removed { "session" } else { "instance_key" };
+            ApiError::Unauthorized(reason).into_response()
+        }
         Err(err) => err.into_response(),
     }
 }

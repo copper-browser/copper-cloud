@@ -176,8 +176,8 @@ pub async fn rotate_integration(db: &sqlx::PgPool, actor: &Actor, id: Uuid) -> A
     Ok(key)
 }
 
-/// Revoke an integration: its key stops working, its agent devices are signed out (sessions
-/// deleted, gate keys revoked). Idempotent; 404 if missing.
+/// Revoke an integration: its key stops working, its agent devices are signed out (unused
+/// pairing codes and sessions deleted, gate keys revoked). Idempotent; 404 if missing.
 pub async fn revoke_integration(
     db: &sqlx::PgPool,
     actor: &Actor,
@@ -194,6 +194,16 @@ pub async fn revoke_integration(
     let Some(name) = name else {
         return Err(ApiError::NotFound);
     };
+    // Codes first: this waits for a redemption in flight, whose session and gate key the next
+    // statements then see.
+    sqlx::query(
+        "DELETE FROM pairing_codes c USING devices d
+         WHERE d.agent_integration_id = $1 AND c.user_id = d.user_id AND c.device_id = d.id
+           AND c.used_at IS NULL",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     let sessions = sqlx::query(
         "DELETE FROM sessions s USING devices d
          WHERE d.agent_integration_id = $1 AND s.user_id = d.user_id AND s.device_id = d.id",
