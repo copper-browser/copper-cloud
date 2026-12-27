@@ -273,6 +273,20 @@ async fn put_doc(
     if plain.len() > max_blob {
         return Err(ApiError::PayloadTooLarge);
     }
+    // Finish even if the client goes away mid-write, so a committed version is always announced.
+    tokio::spawn(write_doc(state, user, domain, build, base_version, plain).in_current_span())
+        .await?
+}
+
+/// Store `plain` as `domain`'s next version and publish the `doc` event.
+async fn write_doc(
+    state: SharedState,
+    user: KeyedUser,
+    domain: Cow<'static, str>,
+    build: Option<String>,
+    base_version: i64,
+    plain: Vec<u8>,
+) -> ApiResult<Json<PutResult>> {
     let user_id = user.user.user_id;
     let device_id = user.user.device_id;
     let sealed = Crypto::seal(&user.data_key, &Crypto::user_aad(user_id, &domain), &plain);
@@ -541,7 +555,17 @@ async fn restore_revision_route(
             return Err(ApiError::Forbidden);
         }
     }
-    let domain = parsed.as_str();
+    // Finish even if the client goes away, as in `put_doc`.
+    tokio::spawn(restore_doc(state, user, parsed.as_str(), version).in_current_span()).await?
+}
+
+/// Restore revision `version` of `domain` and publish the `doc` event.
+async fn restore_doc(
+    state: SharedState,
+    user: AuthUser,
+    domain: Cow<'static, str>,
+    version: i64,
+) -> ApiResult<Json<serde_json::Value>> {
     let (new_version, updated_at) = restore_revision(
         &state.db,
         user.user_id,
@@ -733,6 +757,32 @@ async fn push_history(
         ));
     }
 
+    // Finish even if the client goes away, as in `put_doc`.
+    let (seq, inserted) = tokio::spawn(
+        insert_history(state, user_id, user.user.device_id, visited, payloads).in_current_span(),
+    )
+    .await??;
+    Ok(Json(
+        json!({ "seq": seq, "inserted": inserted, "rejected": rejected }),
+    ))
+}
+
+/// Append sealed entries and publish the `history` event; returns the highest `seq` and the
+/// number of rows.
+async fn insert_history(
+    state: SharedState,
+    user_id: Uuid,
+    device_id: Uuid,
+    visited: Vec<OffsetDateTime>,
+    payloads: Vec<Vec<u8>>,
+) -> ApiResult<(i64, i64)> {
+    let mut tx = state.db.begin().await?;
+    // `seq` is assigned at insert but visible only at commit. One push per user at a time keeps
+    // a user's seqs in commit order, so a pull cursor never passes rows still being committed.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 5))")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
     let (seq, inserted): (Option<i64>, i64) = sqlx::query_as(
         "WITH ins AS (
              INSERT INTO history (user_id, device_id, visited_at, payload)
@@ -742,18 +792,17 @@ async fn push_history(
          SELECT max(seq), count(*) FROM ins",
     )
     .bind(user_id)
-    .bind(user.user.device_id)
+    .bind(device_id)
     .bind(&visited)
     .bind(&payloads)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     let seq = seq.unwrap_or(0);
     #[allow(clippy::cast_precision_loss)]
     metrics::counter!("history_rows").increment(u64::try_from(inserted).unwrap_or(0));
     state.events.publish(user_id, Event::History { seq });
-    Ok(Json(
-        json!({ "seq": seq, "inserted": inserted, "rejected": rejected }),
-    ))
+    Ok((seq, inserted))
 }
 
 #[derive(Deserialize)]
