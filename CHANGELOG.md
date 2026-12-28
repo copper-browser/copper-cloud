@@ -9,6 +9,12 @@ Hardening found by the AEL spec review. No migrations.
 - **Access mode fails closed**: a `server_settings.access_mode` row that is neither `open` nor
   `directory` now makes the gate answer 500 (like an unreadable database) instead of silently
   re-opening the instance to the shared instance key.
+- **History sync no longer skips rows**: when two devices pushed history at the same time, a third
+  device's pull cursor could move past rows that were still being committed and never fetch them.
+  Pushes of one user now commit in `seq` order. Rows skipped earlier need a pull from `since=0`.
+- **Every saved write is announced**: a doc `PUT`, a doc restore or a history push whose client
+  hung up at the wrong moment could be stored without its `doc` / `history` event; these writes now
+  finish and publish like history deletes do.
 - **Staged Jev guard**: `PUT /admin/api/intelligence` / `copper-cloud intelligence set` refuse a
   `jev_override` with neither emails nor `min_version` (use `min_version "0"` for every Copper)
   and an override without a primary `jev` to fall back to (`400`).
