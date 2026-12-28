@@ -2,9 +2,9 @@
 
 Newest first. Each release also has fuller notes in `docs/vX.Y.Z.md`.
 
-## Unreleased
+## 0.14.1
 
-Hardening found by the AEL spec review. No migrations.
+History sync and access hardening ([notes](docs/v0.14.1.md)). No migrations; a binary swap either way.
 
 - **Access mode fails closed**: a `server_settings.access_mode` row that is neither `open` nor
   `directory` now makes the gate answer 500 (like an unreadable database) instead of silently
