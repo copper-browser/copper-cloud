@@ -10,7 +10,7 @@ set -euo pipefail
 
 BUN_VERSION=1.4.4         # oven-sh/setup-bun@v2 default (latest) when ported
 ZIG_VERSION=0.14.1        # mlugg/setup-zig version in release.yml
-ZIGBUILD_VERSION=0.24.1   # `cargo install cargo-zigbuild` (latest) when ported
+ZIGBUILD_VERSION=0.25.1   # 0.24 passes Rust 1.101's -mfix-cortex-a53-843419 on to zig, which refuses it
 GH_VERSION=2.103.3
 RUST_IMAGE=public.ecr.aws/docker/library/rust:1-bookworm
 REPO=copper-browser/copper-cloud
