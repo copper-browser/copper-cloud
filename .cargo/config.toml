@@ -1,0 +1,4 @@
+# AES-GCM with the ARMv8 crypto instructions (as x86_64 uses AES-NI). The CPU is still checked at
+# run time: a core without them falls back to the software implementation.
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["--cfg", "aes_armv8", "--cfg", "polyval_armv8"]

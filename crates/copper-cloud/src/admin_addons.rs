@@ -29,8 +29,9 @@ use serde_json::{json, Value};
 
 use crate::admin_api::{actor, AdminSession};
 
-/// JSON bodies (PATCH): the admin API's 16 KiB cap (settings are at most 16 KiB).
-const BODY_LIMIT: usize = 16 * 1024;
+/// JSON bodies (PATCH): room for [`store::MAX_PEOPLE`] emails of up to 254 bytes (1.3 MB) next to
+/// 16 KiB of settings.
+const BODY_LIMIT: usize = 2 * 1024 * 1024;
 
 /// Content types accepted for an upload (the essence, before any `;` parameters).
 const ZIP_TYPES: &[&str] = &[

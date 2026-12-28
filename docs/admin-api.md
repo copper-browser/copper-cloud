@@ -66,7 +66,7 @@ Always `{"error": "<code>", "message": "<human text>"}`:
 | 401 | `credentials` | wrong email or password (`login`, `password`) |
 | 403 | `csrf` | missing `X-Requested-With: copper-cloud-portal` |
 | 404 | `not_found` | unknown id or unknown `/admin/api/...` route |
-| 413 | `payload_too_large` | body over 16 KiB |
+| 413 | `payload_too_large` | body over 16 KiB (addon `PATCH`: 2 MiB) |
 | 409 | `version_exists` | addon upload: that version is stored with other contents ([Addons](#addons)) |
 | 413 | `payload_too_large` | addon upload over `limits.max_addon_bytes` (default 16 MiB) |
 | 415 | `unsupported_media_type` | addon upload not sent as `application/zip` |
@@ -92,7 +92,7 @@ cross-client contract fixes their shape.
 
 * Timestamps: RFC 3339 UTC strings (`"2026-10-01T18:04:05.123Z"`), `null` when absent.
 * IDs: UUID strings.
-* Request bodies: JSON, ≤ 16 KiB, `Content-Type` optional.
+* Request bodies: JSON, ≤ 16 KiB (addon `PATCH`: 2 MiB), `Content-Type` optional.
 
 ### Audit
 
