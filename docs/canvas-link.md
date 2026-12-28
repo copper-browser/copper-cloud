@@ -172,7 +172,8 @@ before (`crates/canvas-link/src/ws.rs`):
 - copper-cloud's own closes: Canvas Cloud connection lost, or a frame to Canvas Cloud not
   accepted within 60 s → Copper gets `1011` "canvas server connection lost"; Copper gone →
   Canvas Cloud gets `1001` "client went away"; copper-cloud shutting down (SIGTERM) → Copper
-  gets `1001` "server shutting down" and Canvas Cloud a `1001` too.
+  gets `1001` "server shutting down" and Canvas Cloud a `1001` too; Copper's session ended
+  (checked every 10 s) → both get `1001` "session ended".
 - Copper reconnects as it always did (1–30 s backoff); `4403`/`4404` stop the Linux client's
   reconnect loop as before.
 

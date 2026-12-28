@@ -130,10 +130,12 @@ async fn create_code(
     let code = new_pairing_code();
     let digest = ids::sha256(code.as_bytes());
     let id = ids::uuid_v7();
+    // Only while the session still exists: it may have been revoked while the body was read.
     let (created_at, expires_at): (OffsetDateTime, OffsetDateTime) = sqlx::query_as(
         "INSERT INTO pairing_codes
              (id, user_id, created_by_device, device_name, code_sha256, expires_at)
-         VALUES ($1, $2, $3, $4, $5, now() + make_interval(mins => $6))
+         SELECT $1, $2, $3, $4, $5, now() + make_interval(mins => $6)
+         FROM sessions WHERE id = $7
          RETURNING created_at, expires_at",
     )
     .bind(id)
@@ -142,8 +144,10 @@ async fn create_code(
     .bind(&device_name)
     .bind(&digest[..])
     .bind(PAIRING_TTL_MINUTES)
-    .fetch_one(&state.db)
-    .await?;
+    .bind(user.session_id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::Unauthorized("session"))?;
     let link = instance_link(&state.cfg).pairing_link(&code);
     tracing::info!(user_id = %user.user_id, pairing_id = %id, "pairing code created");
     Ok(Json(CreatedCode {
@@ -207,7 +211,8 @@ pub(crate) struct DeviceSignIn {
 
 /// Sign `device` in to `user` (inside `tx`): upsert the device, start a session and pick the
 /// gate key — the instance key in `open` mode, a fresh access key labelled
-/// `"<device name> via <via>"` (email = the user's, bound to the device) in `directory` mode.
+/// `"<device name> via <via>"` (email = the user's, bound to the device; it replaces the
+/// device's earlier ones) in `directory` mode.
 pub(crate) async fn sign_in_device(
     state: &AppState,
     tx: &mut sqlx::PgConnection,
@@ -220,6 +225,7 @@ pub(crate) async fn sign_in_device(
     let gate_key = match access::access_mode(state).await? {
         AccessMode::Open => state.cfg.instance_key.clone(),
         AccessMode::Directory => {
+            access::revoke_device_keys(tx, &[user.id], device.id).await?;
             let label = format!("{} via {via}", device.name);
             let (key_id, key) = access::mint_access_key(
                 tx,

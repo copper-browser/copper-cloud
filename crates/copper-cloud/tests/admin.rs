@@ -846,3 +846,25 @@ async fn cli_admin_accounts() {
         1
     );
 }
+
+#[tokio::test]
+async fn cli_delete_user_removes_their_access_keys() {
+    let s = start().await;
+    s.signup("ana@example.com", PASSWORD, &new_device()).await;
+    s.set_access_mode(copper_cloud_core::access::AccessMode::Directory)
+        .await;
+    let (_, hers) = s.mint_key("Ana", Some("Ana@example.com"), None).await;
+    let (_, bobs) = s.mint_key("Bob", Some("bob@example.com"), None).await;
+    let cmd = copper_cloud::cli::AdminCommand::DeleteUser {
+        email: "ana@example.com".into(),
+        yes: true,
+    };
+    copper_cloud::admin::run((*s.state.cfg).clone(), cmd)
+        .await
+        .unwrap();
+    // She cannot come back with the key she had.
+    let r = s.signup_with(&hers, "ana@example.com", &new_device()).await;
+    assert_eq!(r.status(), 401);
+    let r = s.signup_with(&bobs, "bob@example.com", &new_device()).await;
+    assert_eq!(r.status(), 200);
+}

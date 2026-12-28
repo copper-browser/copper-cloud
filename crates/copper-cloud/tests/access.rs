@@ -447,6 +447,136 @@ async fn pairing_directory_mode_mints_an_access_key() {
     assert_eq!(by_user.unwrap().to_string(), a.user_id);
 }
 
+/// `code` no longer signs anything in.
+async fn assert_dead(s: &TestServer, code: &Value, after: &str) {
+    let r = pair(s, code["code"].as_str().unwrap(), &new_device(), None).await;
+    assert_eq!(r.status(), 401, "after {after}");
+    assert_eq!(r.json::<Value>().await.unwrap()["error"], "pairing_code");
+}
+
+#[tokio::test]
+async fn pairing_codes_end_with_the_sessions() {
+    let s = start_with(|c| c.limits.auth_per_minute = 1000).await;
+    s.create_admin().await;
+    let c = s.admin_login().await;
+    let a = s.signup("ana@example.com", PASSWORD, &new_device()).await;
+
+    // The person changes their password.
+    let code = mint_code(&s, s.key(), &a, None).await;
+    let r = s
+        .authed(Method::POST, "/v1/auth/password", &a)
+        .json(&json!({ "old": PASSWORD, "new": "another password" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_dead(&s, &code, "a password change").await;
+
+    // They sign out everywhere.
+    let code = mint_code(&s, s.key(), &a, None).await;
+    let r = s
+        .authed(Method::POST, "/v1/auth/logout", &a)
+        .json(&json!({ "all": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.json::<Value>().await.unwrap()["revoked"], 1);
+    assert_dead(&s, &code, "signing out everywhere").await;
+
+    // An admin resets it.
+    let r = s
+        .login("ana@example.com", "another password", &new_device())
+        .await;
+    let a = session_from(&r.json().await.unwrap());
+    let code = mint_code(&s, s.key(), &a, None).await;
+    let r = s
+        .admin(
+            Method::POST,
+            &format!("users/{}/reset-password", a.user_id),
+            Some(&c),
+        )
+        .json(&json!({ "password": "brand new password" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.json::<Value>().await.unwrap()["revoked_sessions"], 1);
+    assert_dead(&s, &code, "a password reset").await;
+}
+
+/// A request that was let in before its session was revoked cannot mint a code afterwards.
+#[tokio::test]
+async fn no_pairing_code_from_a_revoked_session() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let s = start().await;
+    let a = s.signup("ana@example.com", PASSWORD, &new_device()).await;
+    let mut slow = tokio::net::TcpStream::connect(s.addr).await.unwrap();
+    let head = format!(
+        "POST /v1/auth/pairing HTTP/1.1\r\nHost: x\r\nX-Copper-Instance: {}\r\n\
+         Authorization: Bearer {}\r\nConnection: close\r\nContent-Length: 2\r\n\r\n",
+        s.key(),
+        a.token
+    );
+    slow.write_all(head.as_bytes()).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let r = s
+        .authed(Method::POST, "/v1/auth/logout", &a)
+        .json(&json!({ "all": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    slow.write_all(b"{}").await.unwrap();
+    let mut answer = String::new();
+    slow.read_to_string(&mut answer).await.unwrap();
+    assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+    let codes: i64 = sqlx::query_scalar("SELECT count(*) FROM pairing_codes")
+        .fetch_one(&s.state.db)
+        .await
+        .unwrap();
+    assert_eq!(codes, 0);
+}
+
+#[tokio::test]
+async fn gate_keys_end_with_their_device() {
+    let s = start().await;
+    let a = s.signup("ana@example.com", PASSWORD, &new_device()).await;
+    s.set_access_mode(AccessMode::Directory).await;
+    let (_, key) = s.mint_key("Ana", Some("ana@example.com"), None).await;
+    let laptop = new_device();
+    let mut paired = Vec::new();
+    for _ in 0..2 {
+        let code = mint_code(&s, &key, &a, None).await;
+        let r = pair(&s, code["code"].as_str().unwrap(), &laptop, Some("Laptop")).await;
+        assert_eq!(r.status(), 200);
+        paired.push(r.json::<Value>().await.unwrap());
+    }
+    // Pairing again replaces the device's key.
+    let old = paired[0]["gate_key"].as_str().unwrap();
+    let live = paired[1]["gate_key"].as_str().unwrap();
+    assert_eq!(status_of(&s, "/v1/info", old).await, 401);
+    assert_eq!(status_of(&s, "/v1/info", live).await, 200);
+
+    // Removing the device revokes it; other keys keep working.
+    let r = s
+        .gated(Method::DELETE, &format!("/v1/devices/{laptop}"), &key)
+        .bearer_auth(&a.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(status_of(&s, "/v1/info", live).await, 401);
+    assert_eq!(status_of(&s, "/v1/info", &key).await, 200);
+    // The removed Copper is told its session ended, as before, so it signs out.
+    let r = s
+        .gated(Method::GET, "/v1/auth/me", live)
+        .bearer_auth(paired[1]["token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    assert_eq!(r.json::<Value>().await.unwrap()["error"], "session");
+}
+
 #[tokio::test]
 async fn pair_is_rate_limited() {
     let s = start_with(|c| c.limits.auth_per_minute = 3).await;

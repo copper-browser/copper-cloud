@@ -70,6 +70,7 @@ pub(crate) async fn proxy(
 /// What the client asked for, ready to forward.
 pub(crate) struct Forward {
     pub user_id: Uuid,
+    pub session_id: Uuid,
     pub client_ip: Option<IpAddr>,
     /// `/v1/...?query` (token removed).
     pub path_and_query: String,
@@ -95,8 +96,15 @@ async fn handle(
         .get::<OriginalUri>()
         .map_or_else(|| parts.uri.clone(), |o| o.0.clone());
     let path = v1_path(&uri);
+    // The HTTP client resolves `..` (also `%2e%2e` and `\`), which would leave the routes this
+    // proxy serves: only forward a path that goes out exactly as it came in.
+    let target = active.upstream.url(&path);
+    if !reqwest::Url::parse(&target).is_ok_and(|u| u.as_str() == target) {
+        return Err(ApiError::NotFound.into_response());
+    }
     let fwd = Forward {
         user_id: user.user_id,
+        session_id: user.session_id,
         client_ip,
         path_and_query: match forwarded_query(uri.query()) {
             Some(q) => format!("{path}?{q}"),
